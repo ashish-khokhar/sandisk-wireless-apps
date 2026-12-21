@@ -52,7 +52,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     // A fixed port keeps the page's origin, and so its saved settings and Vault preferences, the same between launches.
     private static final int[] PORTS = {47820, 47821, 47822, 47823, 47824, 47825, 47826, 47827, 47828, 47829};
-    private static final int REQ_FILE = 11, REQ_STORAGE = 12;
+    private static final int REQ_FILE = 11, REQ_STORAGE = 12, REQ_WIFI = 13;
 
     StickServer server;
     StickLink link;
@@ -100,7 +100,12 @@ public class MainActivity extends Activity {
             root.addView(t);
             return;
         }
-        link = new StickLink(this, server, json -> event("state", json));
+        link = new StickLink(this, server, new StickLink.Observer() {
+            @Override public void onState(String json) { event("state", json); }
+            @Override public void needsWifiPermission() {
+                if (Build.VERSION.SDK_INT >= 33) main.post(() -> requestPermissions(new String[]{"android.permission.NEARBY_WIFI_DEVICES"}, REQ_WIFI));
+            }
+        });
 
         web = new WebView(this);
         setupWebView();
@@ -206,6 +211,12 @@ public class MainActivity extends Activity {
         customView = null;
         if (web != null) web.setVisibility(View.VISIBLE);
         if (customCb != null) { customCb.onCustomViewHidden(); customCb = null; }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(req, perms, results);
+        if (req == REQ_WIFI && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED && link != null) link.join(null);
     }
 
     @Override

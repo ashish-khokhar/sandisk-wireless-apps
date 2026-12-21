@@ -52,7 +52,11 @@ import java.util.concurrent.TimeUnit;
  * network the rest of the phone uses.
  */
 final class StickLink implements StickServer.Listener {
-    interface Observer { void onState(String json); }
+    interface Observer {
+        void onState(String json);
+        /** Android refused to join a network for lack of a permission: ask the user, then call join again. */
+        default void needsWifiPermission() { }
+    }
 
     static final String STICK_GATEWAY = "172.25.63.1";
     private static final String SERVICE = "_airstash._tcp";
@@ -233,6 +237,11 @@ final class StickLink implements StickServer.Listener {
                 @Override public void onLost(Network n) { if (n.equals(current)) lost("The stick's Wi-Fi dropped."); }
             };
             try { cm.requestNetwork(req, joinCb, 90_000); }
+            catch (SecurityException e) {
+                // some Android 13+ builds want the "nearby Wi-Fi devices" permission for this
+                joinCb = null; stepFail(); message = "Android needs permission to connect to nearby Wi-Fi devices."; setPhase("notFound");
+                observer.needsWifiPermission();
+            }
             catch (RuntimeException e) { joinCb = null; message = "Android refused the Wi-Fi request: " + e.getMessage(); setPhase("notFound"); }
         });
     }
