@@ -7,6 +7,7 @@ import { unzipSync } from 'fflate';
 import { StickFS } from '../device/stickos/sdk/stick.js';
 import { installPackage } from '../device/stickos/sdk/installer.js';
 import { packDir } from './pack.mjs';
+import { stage } from './stage.mjs';
 import { fileURLToPath } from 'node:url';
 
 function* walk(dir, base = dir) {
@@ -21,14 +22,15 @@ export async function deploy(origin, { apps = [], packages = [], log = console.l
   const here = path.dirname(fileURLToPath(import.meta.url));
   const fs_ = new StickFS({ origin });
   await fs_.list('/'); // fail fast if the stick isn't reachable
-  const device = path.join(here, '..', 'device');
+  const staged = await stage();
+  const device = staged.device;
   let n = 0;
   for (const [rel, abs] of walk(device)) {
     process.stdout.write?.(`\r  uploading ${++n}: ${rel}`.padEnd(70));
     await fs_.write('/' + rel, new Uint8Array(fs.readFileSync(abs)));
   }
   log(`\n  launcher + SDK uploaded (${n} files)`);
-  const pkgs = [...apps.map((d) => packDir(d).bytes), ...packages.map((f) => new Uint8Array(fs.readFileSync(f)))];
+  const pkgs = [...apps.map((d) => packDir(path.join(staged.apps, path.basename(d))).bytes), ...packages.map((f) => new Uint8Array(fs.readFileSync(f)))];
   for (const bytes of pkgs) {
     const r = await installPackage(fs_, bytes, { unzipSync, onProgress: (d, t, l) => process.stdout.write?.(`\r  installing ${d}/${t} ${l}`.padEnd(70)) });
     log(`\n  ${r.upgraded ? 'upgraded' : 'installed'} ${r.manifest.id} ${r.manifest.version}`);

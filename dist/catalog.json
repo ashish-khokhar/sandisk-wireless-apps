@@ -1,6 +1,6 @@
 {
  "version": 1,
- "generated": "2026-12-21T05:04:32.951Z",
+ "generated": "2026-12-21T05:20:38.392Z",
  "apps": [
   {
    "id": "notes",
@@ -11,8 +11,8 @@
     "storage"
    ],
    "file": "notes-1.0.0.stickapp",
-   "size": 2755,
-   "sha256": "afa5adbf56b0ae22701883131f333b5c9b8772740ba8cea9b2a6b1826d8eec5c"
+   "size": 5239,
+   "sha256": "40bc9dd55b97e3a3da4abc66b430448679c3f635bd3a28205e5e33d23bbdf938"
   },
   {
    "id": "vault",
@@ -23,8 +23,8 @@
     "storage"
    ],
    "file": "vault-1.0.0.stickapp",
-   "size": 72086,
-   "sha256": "97365fc6527cb3066dbe6d37570c3188e0591f7286dcb0eee50ccf324ef92eb2"
+   "size": 63246,
+   "sha256": "481f6339c441e745d88cd4b8dc2db9f2287b0c6cd6819696712a499514c18fde"
   }
  ]
 }

@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { packDir } from './pack.mjs';
+import { stage } from './stage.mjs';
+const staged = await stage();
 
 const out = process.argv[2] || 'dist';
 fs.mkdirSync(out, { recursive: true });
 const apps = [];
-for (const d of fs.readdirSync('apps', { withFileTypes: true }).filter((e) => e.isDirectory())) {
-  const { bytes, manifest } = packDir(path.join('apps', d.name));
+for (const d of fs.readdirSync(staged.apps, { withFileTypes: true }).filter((e) => e.isDirectory())) {
+  const { bytes, manifest } = packDir(path.join(staged.apps, d.name));
   const file = `${manifest.id}-${manifest.version}.stickapp`;
   fs.writeFileSync(path.join(out, file), bytes);
   apps.push({

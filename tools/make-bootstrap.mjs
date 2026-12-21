@@ -4,8 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { zipSync } from 'fflate';
 import { packDir } from './pack.mjs';
+import { stage } from './stage.mjs';
+const staged = await stage();
 
-const dev = 'device';
+const dev = staged.device;
 const files = {};
 (function walk(d) {
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -15,7 +17,7 @@ const files = {};
 })(dev);
 const b64 = (u8) => Buffer.from(u8).toString('base64');
 const apps = {};
-for (const d of fs.readdirSync('apps', { withFileTypes: true }).filter((e) => e.isDirectory())) apps[d.name] = b64(packDir(path.join('apps', d.name)).bytes);
+for (const d of fs.readdirSync(staged.apps, { withFileTypes: true }).filter((e) => e.isDirectory())) apps[d.name] = b64(packDir(path.join(staged.apps, d.name)).bytes);
 const payload = {
   device: b64(zipSync(files, { level: 9 })),
   apps,

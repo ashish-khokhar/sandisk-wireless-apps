@@ -14,13 +14,13 @@ const store = {
 function say(text, kind = '') { const m = $('msg'); m.textContent = text; m.className = kind; }
 
 async function refresh() {
-  try { await migrateLegacy(fs).catch(() => {}); reg = await loadRegistry(fs); } catch (e) { say('Cannot read the app list: ' + e.message, 'err'); }
+  try { if (new URLSearchParams(location.search).has('migrate')) { const m = await migrateLegacy(fs); say(m.length ? `Moved ${m.length} old folder(s) into /stickos.` : 'Nothing to move.'); } reg = await loadRegistry(fs); } catch (e) { say('Cannot read the app list: ' + e.message, 'err'); }
   const grid = $('grid');
   grid.textContent = '';
   for (const a of reg.apps) {
     const t = document.createElement('div');
     t.className = 'tile'; t.setAttribute('role', 'listitem'); t.tabIndex = 0;
-    const icon = a.icon ? Object.assign(document.createElement('img'), { src: `/myconnect${APPS_DIR}/${a.id}/${a.icon}`, alt: '' })
+    const icon = a.icon ? (() => { const i = document.createElement('img'); i.alt = ''; i.dataset.src = `/myconnect${APPS_DIR}/${a.id}/${a.icon}`; return i; })()
       : Object.assign(document.createElement('div'), { className: 'ph', textContent: a.name[0].toUpperCase() });
     const n = Object.assign(document.createElement('span'), { className: 'n', textContent: a.name });
     const more = Object.assign(document.createElement('button'), { className: 'more', textContent: '\u22EF', title: 'Details' });
@@ -31,7 +31,11 @@ async function refresh() {
     grid.append(t);
   }
   $('empty').hidden = reg.apps.length > 0;
-  space();
+  loadIcons([...grid.querySelectorAll('img[data-src]')]).then(space); // one request at a time: the stick is easily overwhelmed
+}
+
+function loadIcons(imgs) {
+  return imgs.reduce((p, img) => p.then(() => new Promise((res) => { img.onload = img.onerror = () => res(); img.src = img.dataset.src; })), Promise.resolve());
 }
 
 async function space() {

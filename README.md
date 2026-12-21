@@ -32,6 +32,13 @@ treat it as best effort.
 
 If you change the code, rebuild the bootstrap with `node tools/make-bootstrap.mjs`.
 
+The stick is easily overwhelmed (it closes every connection after one request and chokes on bursts), so what gets
+installed is a staged build: `tools/stage.mjs` bundles each page into one HTML file with its CSS inlined and one JS
+file. Vault loads in two requests instead of about fifteen.
+
+If you installed an early version that put `apps/` and `appdata/` at the drive root, open
+`launcher.html?migrate` once to move them into `/stickos`.
+
 ## Vault
 
 A password manager that stores a normal KDBX file at `/stickos/appdata/vault/<name>.kdbx`. The same file opens in
