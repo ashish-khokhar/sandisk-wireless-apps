@@ -1,4 +1,4 @@
-// Drive: a stand-in for the SanDisk Connect Drive app (discontinued). Runs from the stick itself, in any browser.
+// Stick Manager (app id "drive"): a stand-in for the SanDisk Connect Drive app (discontinued). Runs from the stick itself, in any browser.
 // Files, photos, videos, music, phone backup and device status. Storage is the stick's own WebDAV-style API.
 import { join, dirname, basename, mimeFor } from '/myconnect/stickos/sdk/stick.js';
 import { $, h, fmtSize, fmtDate, fmtTime, kindOf, ICON, toast, sleep, sortBy } from './util.js';
@@ -8,6 +8,8 @@ import { readTags } from './id3.js';
 import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState, describe, diagnostics, setPowerSave, setChannel, setWifiName, setWifiPassword, removeWifiPassword } from './settings.js';
 
 const view = $('view');
+// Opened inside the launcher, which already shows the name and a back button: don't show them twice.
+if (window.top !== window) { $('home').hidden = true; document.querySelector('#top h1').hidden = true; }
 const TABS = [['files', 'Files'], ['photos', 'Photos'], ['videos', 'Videos'], ['music', 'Music'], ['backup', 'Backup'], ['device', 'Device']];
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('drive.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('drive.' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } } };
 const S = { tab: 'files', cwd: '/', sel: new Set(), selecting: false, sort: store.get('sort', 'name'), dir: store.get('dir', 1), filter: '', hidden: false };
@@ -359,7 +361,7 @@ async function deviceView() {
     view.append(h('div', { class: 'card' }, h('h2', {}, 'Storage'), h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(1, Math.round((used / space.total) * 100))}%` })), h('p', {}, `${fmtSize(used)} used of ${fmtSize(space.total)} · ${fmtSize(space.free)} free`)));
   }
   view.append(diagCard());
-  if (!st) { view.append(h('div', { class: 'card' }, h('h2', {}, 'Settings'), h('p', {}, 'This stick didn’t give up its settings (' + err + '). Everything else in Drive still works.'))); return; }
+  if (!st) { view.append(h('div', { class: 'card' }, h('h2', {}, 'Settings'), h('p', {}, 'This stick didn’t give up its settings (' + err + '). Everything else in Stick Manager still works.'))); return; }
   const d = describe(st);
   if (d.error && (d.error.description || d.error.file)) {
     view.append(h('div', { class: 'card' }, h('h2', {}, 'Last firmware error'), h('p', { class: 'muted' }, 'The stick keeps a note of its last internal crash. Useful if its Wi-Fi keeps dropping.'),

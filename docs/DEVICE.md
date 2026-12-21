@@ -2,7 +2,7 @@
 
 Pulled out of the last official Android app, SanDisk Connect Drive 2.1.1 (`com.sandisk.connect`, built on Wearable Inc.'s
 "AirStash" SDK). These are the requests that app made and the values it understood. Where I'm guessing, it says so.
-Run **Drive → Device → Collect diagnostics** on your stick to see what yours actually returns. Please share that file
+Run **Stick Manager → Device → Collect diagnostics** on your stick to see what yours actually returns. Please share that file
 if anything here turns out wrong.
 
 ## Hardware family
@@ -49,7 +49,7 @@ With a web password on, the stick asks for HTTP **Digest** (MD5, qop=auth), user
 | `wpapsk` | A hash of the Wi-Fi password (MD5), so the app could check a typed password. Not the password |
 | `auth` | Web password: `none` or `all` (everyone must log in) |
 | `authhash` | MD5 of `owner:<realm>:<password>` (the Digest "HA1") |
-| `channel` | Wi-Fi channel. Drive offers 1 to 11. Australia also allows 12 and 13, but I don't know if the stick accepts them |
+| `channel` | Wi-Fi channel. Stick Manager offers 1 to 11. Australia also allows 12 and 13, but I don't know if the stick accepts them |
 | `timeout` | Power-save timer, minutes. The app offered 0 (never), 15, 30, 60 |
 | `sidelink/enabled` | Home-network mode ("SideLink") on or off |
 | `ap/enabled`, `ap/clients` | Own Wi-Fi on or off, and how many devices are on it |
@@ -69,10 +69,10 @@ With a web password on, the stick asks for HTTP **Digest** (MD5, qop=auth), user
 |---|---|
 | `ssid=<name>` | Rename the Wi-Fi (restart) |
 | `security=wpa&password=<8–63 chars>` / `security=wep&password=…` / `security=none` | Own Wi-Fi password |
-| `auth=all&authowner=owner&authhash=<HA1>` / `auth=none` | Web password (Digest). **Not in Drive yet**, because I can't confirm the realm the hash uses |
+| `auth=all&authowner=owner&authhash=<HA1>` / `auth=none` | Web password (Digest). **Not in Stick Manager yet**, because I can't confirm the realm the hash uses |
 | `timeout=<minutes>` | Power-save timer |
 | `channel=<n>` | Wi-Fi channel |
-| `ap=true\|false` | Own Wi-Fi on/off. Drive only allows "off" while the home network is connected |
+| `ap=true\|false` | Own Wi-Fi on/off. Stick Manager only allows "off" while the home network is connected |
 | `sidelinken=true\|false` | Home-network mode on/off |
 | `group=scan` | Start a Wi-Fi scan. Poll `GET ?group=scan` until it stops saying `<status>scanning</status>` |
 | `group=saved&action=save&ssid=…&security=none\|wep\|wpa&password=…` | Save a home network. Hidden networks work too, by typing the name |

@@ -6,7 +6,7 @@ button{border:1px solid var(--line);border-radius:8px;padding:6px 11px;backgroun
 button.primary{background:var(--acc);border-color:var(--acc);color:#fff}button.danger{color:#d33}button:disabled{opacity:.45}
 input,select,textarea{background:none;border:1px solid var(--line);border-radius:8px;padding:6px 9px}
 #top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:6px 10px;flex-wrap:wrap}
-#top h1{font-size:1.1rem;margin:0}#home{text-decoration:none;font-size:1.3rem;color:inherit}
+#top h1{font-size:1.1rem;margin:0;white-space:nowrap}#home{text-decoration:none;font-size:1.3rem;color:inherit}
 #tabs{display:flex;gap:2px;overflow-x:auto;flex:1}#tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:6px 8px;white-space:nowrap}
 #tabs button.on{border-color:var(--acc);font-weight:600}
 #view{padding:10px;max-width:1100px;margin:0 auto}

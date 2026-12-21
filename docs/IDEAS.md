@@ -29,7 +29,7 @@ phone app" means a web page served over plain HTTP can't do it.
 
 ## Bigger developments
 
-1. **A small Android app (Capacitor wrapper around Drive)**. This is the real replacement for what SanDisk shipped,
+1. **A small Android app (Capacitor wrapper around Stick Manager)**. This is the real replacement for what SanDisk shipped,
    because it can do the things a web page can't:
    - true background auto-backup of the gallery
    - finding the stick on the home network by mDNS (`_airstash._tcp`)
@@ -39,7 +39,7 @@ phone app" means a web page served over plain HTTP can't do it.
 2. **Use the stick as a WebDAV drive for other tools.** rclone, Windows "map network drive" and Home Assistant's WebDAV
    backup location may all work, because the firmware speaks PROPFIND/PUT/MKCOL/MOVE. Worth one evening of testing:
    Home Assistant backups landing on the stick would be handy.
-3. **Web password support.** Once your diagnostics file shows the Digest realm, Drive can set a password for the web
+3. **Web password support.** Once your diagnostics file shows the Digest realm, Stick Manager can set a password for the web
    pages, not just the Wi-Fi. That matters if the stick sits on your home network.
 4. **Offline launcher cache.** Keep app files in the phone's IndexedDB so the launcher opens instantly and doesn't hit the
    stick for every page. This helps with its Wi-Fi drops.

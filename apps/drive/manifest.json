@@ -1,9 +1,11 @@
 {
   "id": "drive",
-  "name": "Drive",
-  "version": "1.2.1",
-  "description": "Replacement for the SanDisk Connect Drive app: browse and manage files, photo/video/music viewers, phone backup and device status. Works from any browser on the stick's Wi-Fi.",
+  "name": "Stick Manager",
+  "version": "1.3.0",
+  "description": "Everything for the SanDisk Connect stick in one place: files, photos, videos, music, phone backup, home Wi-Fi and all the stick's settings. Replaces the discontinued SanDisk Connect Drive app.",
   "entry": "index.html",
   "icon": "icon.svg",
-  "permissions": ["storage"]
+  "permissions": [
+    "storage"
+  ]
 }

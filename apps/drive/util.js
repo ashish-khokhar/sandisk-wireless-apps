@@ -1,4 +1,4 @@
-// Small helpers shared by the Drive views.
+// Small helpers shared by the Stick Manager views.
 export const $ = (id) => document.getElementById(id);
 
 /** h('div', {class: 'x', onclick}, child, 'text') */

@@ -6,7 +6,7 @@ read and write files too. So: web apps that live on the stick, open from any pho
 their data as plain files on the SD card. No firmware changes.
 
 This repo has the small framework that makes that practical (launcher, installer, SDK), an app catalog (a JSON file in this
-repo), and three apps: **Drive** (a replacement for the discontinued SanDisk Connect Drive app), **Vault**, a
+repo), and three apps: **Stick Manager** (a replacement for the discontinued SanDisk Connect Drive app), **Vault**, a
 KeePass-compatible password manager, and **Notes**.
 
 Everything ends up under one folder on the stick:
@@ -47,7 +47,9 @@ file. Vault loads in two requests instead of about fifteen.
 If you installed an early version that put `apps/` and `appdata/` at the drive root, open
 `launcher.html?migrate` once to move them into `/stickos`.
 
-## Drive
+## Stick Manager
+
+Folder `apps/drive` (the app id stays `drive`, so installed copies update in place).
 
 SanDisk dropped the Connect Drive app, so this stands in for it. It runs from the stick, so there is nothing to
 install on your phone. Open it from the launcher.
