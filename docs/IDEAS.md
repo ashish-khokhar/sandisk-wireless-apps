@@ -29,7 +29,8 @@ phone app" means a web page served over plain HTTP can't do it.
 
 ## Bigger developments
 
-1. **A small Android app (Capacitor wrapper around Stick Manager)**. This is the real replacement for what SanDisk shipped,
+1. **Phone app: built** (see [mobile/README.md](../mobile/README.md)). Still to add: true background auto-backup of
+   the gallery, and Chromecast. The original idea was a small Android app, the real replacement for what SanDisk shipped,
    because it can do the things a web page can't:
    - true background auto-backup of the gallery
    - finding the stick on the home network by mDNS (`_airstash._tcp`)
