@@ -1,0 +1,9 @@
+{
+  "id": "notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "description": "Plain-text notes stored as files on the stick. Works from any phone or laptop on its Wi-Fi.",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "permissions": ["storage"]
+}

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StickOS</title>
+<link rel="stylesheet" href="/myconnect/stickos/launcher.css">
+</head>
+<body>
+<header id="bar">
+  <button id="back" hidden aria-label="Back to apps">&#8592;</button>
+  <h1 id="title">StickOS</h1>
+  <span id="space"></span>
+  <button id="menuBtn" aria-label="Install apps">+ Install</button>
+</header>
+
+<main id="home">
+  <div id="grid" role="list"></div>
+  <p id="empty" hidden>No apps yet. Tap <b>+ Install</b> and choose a <code>.stickapp</code> file.</p>
+</main>
+
+<iframe id="frame" hidden title="app"></iframe>
+
+<dialog id="installDlg">
+  <form method="dialog">
+    <h2>Install an app</h2>
+    <label class="drop" id="drop">
+      <input type="file" id="pkgInput" accept=".stickapp,.zip" hidden>
+      <span>Choose a <code>.stickapp</code> file, or drop it here</span>
+    </label>
+    <details id="catalogBox">
+      <summary>From a catalog (needs internet)</summary>
+      <p class="hint">Your phone loses internet while on the stick's Wi-Fi unless you enable the stick's internet pass-through in its settings.</p>
+      <div class="row"><input id="catUrl" placeholder="https://you.github.io/stickos/catalog.json" spellcheck="false"><button type="button" id="catLoad">Load</button></div>
+      <ul id="catList"></ul>
+    </details>
+    <div id="progress" hidden><progress id="bar2" max="1" value="0"></progress><small id="plabel"></small></div>
+    <p id="msg" role="status"></p>
+    <menu><button value="close">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="appDlg">
+  <form method="dialog">
+    <h2 id="adName"></h2>
+    <p id="adInfo" class="hint"></p>
+    <label><input type="checkbox" id="adData"> also delete this app's data</label>
+    <menu><button type="button" id="adUninstall" class="danger">Uninstall</button><button value="close">Close</button></menu>
+  </form>
+</dialog>
+
+<script type="module" src="/myconnect/stickos/launcher.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Vault</title><link rel="stylesheet" href="app.css"></head>
+<body>
+<div id="lock" hidden></div>
+<div id="app" hidden>
+  <header>
+    <button id="btnTree" class="icon" title="Groups">☰</button>
+    <input id="q" type="search" placeholder="Search…" autocomplete="off">
+    <button id="btnAdd" class="pri">＋ Entry</button>
+    <span id="state" class="muted"></span>
+    <button id="btnSave" title="Save (Ctrl+S)">Save</button>
+    <button id="btnMenu" class="icon" title="Menu">⋮</button>
+    <button id="btnLock" class="icon" title="Lock">🔒</button>
+  </header>
+  <div id="cols">
+    <nav id="tree"></nav>
+    <section id="list"></section>
+    <article id="detail"></article>
+  </div>
+</div>
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script></body></html>

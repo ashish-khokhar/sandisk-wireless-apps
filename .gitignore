@@ -1,0 +1,4 @@
+node_modules/
+.mockstick/
+test/fixtures/
+*.stickapp

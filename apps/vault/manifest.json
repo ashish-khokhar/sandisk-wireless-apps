@@ -1,0 +1,9 @@
+{
+  "id": "vault",
+  "name": "Vault",
+  "version": "1.0.0",
+  "description": "KeePass-compatible password manager. Stores a standard .kdbx file on the stick, so KeePassXC, KeePassDX and Strongbox open the same database.",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "permissions": ["storage"]
+}

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StickOS probe</title>
+<style>
+body{font:15px/1.4 system-ui,sans-serif;margin:16px;max-width:900px}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #888;background:#0b6e4f;color:#fff;cursor:pointer}
+table{border-collapse:collapse;width:100%;margin-top:14px}td,th{border-bottom:1px solid #8884;padding:4px 6px;text-align:left;vertical-align:top;font-size:13px}
+.ok{color:#0b8a5f}.no{color:#c0392b}.info{color:#888}textarea{width:100%;height:160px;font:12px monospace;margin-top:10px}
+</style></head><body>
+<h2>StickOS probe</h2>
+<p>Run this page from the stick itself (upload it with the stick's web UI and open it there). It creates a temporary folder <code>_probe</code>, tests how the stick behaves, and deletes the folder again. About a minute. Do not run other transfers meanwhile.</p>
+<button id="go">Run probe</button> <span id="state"></span>
+<table id="out"></table>
+<textarea id="json" readonly placeholder="Results appear here as JSON. Copy them if you want to report a problem."></textarea>
+<div><button id="copy">Copy JSON</button></div>
+<script>
+const R = '/myconnect', D = R + '/_probe', results = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hdr = (r) => { const o = {}; for (const k of ['content-type','content-length','etag','last-modified','cache-control','accept-ranges','content-range','allow','dav','access-control-allow-origin','access-control-allow-methods','server','location']) { const v = r.headers.get(k); if (v) o[k] = v; } return o; };
+async function rq(method, url, { headers = {}, body } = {}) {
+  try {
+    const r = await fetch(url, { method, headers, body, cache: 'no-store', redirect: 'manual' });
+    let text = ''; try { text = (await r.text()).slice(0, 120); } catch {}
+    return { status: r.status, h: hdr(r), text };
+  } catch (e) { return { status: 0, error: String(e) }; }
+}
+const put = (p, b, h) => rq('PUT', D + p, { body: b, headers: h });
+function rec(name, ok, detail) {
+  results.push({ name, ok, detail });
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td class="${ok === true ? 'ok' : ok === false ? 'no' : 'info'}">${ok === true ? 'PASS' : ok === false ? 'FAIL' : 'INFO'}</td><td></td><td></td>`;
+  tr.children[1].textContent = name; tr.children[2].textContent = typeof detail === 'string' ? detail : JSON.stringify(detail);
+  document.getElementById('out').append(tr);
+  document.getElementById('json').value = JSON.stringify({ location: location.href, ua: navigator.userAgent, results }, null, 1);
+}
+async function list(path) {
+  const r = await fetch(R + path + '/', { cache: 'no-store' }); const html = await r.text();
+  const out = []; const re = /<tr size="(-?\d+)" date="([^"]*)">\s*<td[^>]*><\/td>\s*<td[^>]*>\s*<a href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g; let m;
+  while ((m = re.exec(html))) if (+m[1] !== -2) out.push({ size: +m[1], date: m[2], href: m[3], name: m[4].trim() });
+  return { entries: out, html };
+}
+async function cleanup(path) {
+  const { entries } = await list(path).catch(() => ({ entries: [] }));
+  for (const e of entries) { const p = path + '/' + encodeURIComponent(e.name.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>')); if (e.size === -1) await cleanup(p); await rq('DELETE', R + p); }
+}
+
+async function run() {
+  document.getElementById('go').disabled = true;
+  const st = document.getElementById('state');
+  // 0. environment
+  rec('env', null, { href: location.href, secure: isSecureContext, subtle: !!(crypto && crypto.subtle), indexedDB: !!window.indexedDB, localStorage: (() => { try { localStorage.setItem('p', '1'); return true; } catch { return false; } })(), serviceWorker: 'serviceWorker' in navigator, worker: !!window.Worker, wasm: typeof WebAssembly === 'object', cores: navigator.hardwareConcurrency });
+  const viaCache = /\/cache\/[0-9A-F]{64}\//.test(location.pathname);
+  rec('page was opened through a /cache/<token>/ URL', null, viaCache);
+  try {
+    await cleanup('/_probe'); await rq('DELETE', D);
+    // 1. folders
+    st.textContent = 'folders...';
+    let r = await rq('MKCOL', D, { headers: { 'X-AirStash-Date': '2026-01-02 03:04:05+0000' } }); rec('MKCOL new folder', r.status === 201, r.status);
+    r = await rq('MKCOL', D); rec('MKCOL existing folder', null, r.status);
+    r = await rq('MKCOL', D + '/x/y'); rec('MKCOL with missing parent', null, r.status);
+    r = await rq('MKCOL', D + '/sub'); rec('MKCOL subfolder', r.status === 201, r.status);
+    // 2. put
+    st.textContent = 'put/get...';
+    r = await put('/a.txt', 'hello', { 'Content-Type': 'text/plain' }); rec('PUT without X-AirStash-Date', r.status === 204 || r.status === 201 || r.status === 200, r.status);
+    r = await put('/a.txt', 'hello v2', { 'Content-Type': 'text/plain', 'X-AirStash-Date': '2020-01-02 03:04:05+1030' }); rec('PUT overwrite + date header', null, r.status);
+    r = await put('/nodir/a.txt', 'x'); rec('PUT with missing parent folder', null, r.status);
+    r = await put('/a.txt', 'v3', { 'If-None-Match': '*' }); rec('PUT If-None-Match:* on existing file (412 = conditional writes work)', null, r.status);
+    // 3. get paths
+    const L = await list('/_probe'); const a = L.entries.find((e) => e.name === 'a.txt');
+    rec('listing shows a.txt', !!a, a || L.html.slice(0, 300));
+    rec('mtime from X-AirStash-Date honoured?', null, a && a.date);
+    if (a) {
+      r = await rq('GET', D + '/a.txt'); rec('GET direct /myconnect/... (no token)', r.status === 200, { status: r.status, body: r.text, h: r.h });
+      r = await rq('GET', a.href); rec('GET listing link (/cache/<token>/...)', r.status === 200, { status: r.status, body: r.text });
+      r = await rq('GET', '/cache/' + '0'.repeat(8) + 'DEADBEEFFEEDFACEDEADBEEF' + '0'.repeat(32) + D + '/a.txt'); rec('GET with an arbitrary token', null, { status: r.status, body: r.text });
+      r = await rq('GET', D + '/a.txt', { headers: { Range: 'bytes=0-1' } }); rec('Range request', null, { status: r.status, body: r.text, h: r.h });
+      r = await rq('HEAD', D + '/a.txt'); rec('HEAD', null, { status: r.status, h: r.h });
+    }
+    r = await rq('OPTIONS', D + '/a.txt'); rec('OPTIONS (Allow / CORS headers)', null, { status: r.status, h: r.h });
+    r = await rq('PROPFIND', D + '/', { headers: { Depth: '1' } }); rec('PROPFIND', null, { status: r.status, body: r.text });
+    // 4. content types + module/worker/wasm
+    st.textContent = 'types...';
+    const types = { html: '<b>x</b>', js: 'export default 42;', css: 'a{}', json: '{}', svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', mjs: 'export default 1', wasm: new Uint8Array([0,97,115,109,1,0,0,0]), webmanifest: '{}', png: new Uint8Array([137,80,78,71]), bin: new Uint8Array([1,2,3]), md: '# x', woff2: new Uint8Array([1]) };
+    const ct = {};
+    for (const [ext, body] of Object.entries(types)) { await put('/t.' + ext, body); const g = await rq('GET', D + '/t.' + ext); ct[ext] = g.status === 200 ? g.h['content-type'] : 'HTTP ' + g.status; }
+    rec('Content-Type served per extension (js must be a JS type for <script type=module>)', null, ct);
+    try { const m = await import(D + '/t.js'); rec('dynamic import() of a stick-hosted .js module', m.default === 42, m.default); } catch (e) { rec('dynamic import() of a stick-hosted .js module', false, String(e)); }
+    try { await put('/w.js', 'onmessage=e=>postMessage(e.data*2)'); const w = new Worker(D + '/w.js'); const v = await new Promise((res, rej) => { w.onmessage = (e) => res(e.data); w.onerror = (e) => rej(e.message || 'worker error'); w.postMessage(21); setTimeout(() => rej('timeout'), 4000); }); rec('Web Worker from stick-hosted file', v === 42, v); } catch (e) { rec('Web Worker from stick-hosted file', false, String(e)); }
+    try { const resp = await fetch(D + '/t.wasm'); let how = 'streaming'; try { await WebAssembly.instantiateStreaming(resp.clone(), {}); } catch (e) { how = 'streaming failed (' + e.message + '); '; const inst = await WebAssembly.instantiate(await resp.arrayBuffer(), {}); how += 'ArrayBuffer path works'; } rec('WebAssembly load', true, how); } catch (e) { rec('WebAssembly load', false, String(e)); }
+    // 5. move
+    st.textContent = 'move/delete...';
+    await put('/m1.txt', 'one'); await put('/m2.txt', 'two');
+    r = await rq('MOVE', D + '/m1.txt', { headers: { Destination: location.origin + D + '/m3.txt' } }); rec('MOVE to a new name (no Overwrite header)', r.status === 201 || r.status === 204, r.status);
+    r = await rq('MOVE', D + '/m3.txt', { headers: { Destination: location.origin + D + '/m2.txt' } }); rec('MOVE onto existing file, no Overwrite header', null, r.status);
+    await put('/m4.txt', 'four');
+    r = await rq('MOVE', D + '/m4.txt', { headers: { Destination: location.origin + D + '/m2.txt', Overwrite: 'T' } }); const g2 = await rq('GET', D + '/m2.txt'); rec('MOVE onto existing file, Overwrite: T (needed for atomic writes)', null, { status: r.status, m2_now: g2.text });
+    await put('/m5.txt', 'five');
+    r = await rq('MOVE', D + '/m5.txt', { headers: { Destination: location.origin + D + '/m2.txt', Overwrite: 'F' } }); rec('MOVE onto existing file, Overwrite: F', null, r.status);
+    r = await rq('MOVE', D + '/sub', { headers: { Destination: location.origin + D + '/sub2' } }); rec('MOVE (rename) a folder', null, r.status);
+    // 6. delete
+    r = await rq('DELETE', D + '/m5.txt'); rec('DELETE file', r.status === 204 || r.status === 200, r.status);
+    r = await rq('DELETE', D + '/nope.txt'); rec('DELETE missing file', null, r.status);
+    await put('/sub2/in.txt', 'x'); r = await rq('DELETE', D + '/sub2'); const still = (await list('/_probe')).entries.some((e) => e.name === 'sub2'); rec('DELETE non-empty folder (does it recurse?)', null, { status: r.status, folderStillThere: still });
+    // 7. names
+    st.textContent = 'names...';
+    const names = ['sp ace.txt', 'ünï.txt', 'a+b.txt', 'a#b.txt', 'a%b.txt', '日本.txt', "it's.txt", 'a&b.txt', 'x'.repeat(120) + '.txt', '.hidden', 'noext'];
+    const nres = {};
+    for (const n of names) { const p = await put('/' + encodeURIComponent(n), 'n'); nres[n.length > 30 ? 'long120' : n] = p.status; }
+    const names2 = (await list('/_probe')).entries.map((e) => e.name);
+    for (const n of names) if (!names2.includes(n)) nres['roundtrip-missing:' + (n.length > 30 ? 'long120' : n)] = true;
+    rec('file names (PUT status; "roundtrip-missing" = listing shows a different name)', null, nres);
+    await put('/CASE.TXT', 'upper'); const cl = (await list('/_probe')).entries.map((e) => e.name).filter((n) => n.toLowerCase() === 'case.txt' || n.toLowerCase() === 'a.txt');
+    rec('case: PUT CASE.TXT then A.TXT variants', null, cl);
+    // 8. performance
+    st.textContent = 'speed...';
+    let t0 = performance.now(); for (let i = 0; i < 15; i++) await put('/s' + i + '.txt', 'x'.repeat(200)); const seq = (performance.now() - t0) / 15;
+    rec('sequential small PUT, ms each', null, Math.round(seq));
+    t0 = performance.now(); const par = await Promise.all([0, 1, 2, 3].map((i) => put('/p' + i + '.txt', 'y'.repeat(200)))); rec('4 parallel PUTs (statuses)', par.every((x) => x.status === 204), { ms: Math.round(performance.now() - t0), statuses: par.map((x) => x.status) });
+    t0 = performance.now(); const gp = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => rq('GET', D + '/s' + i + '.txt'))); rec('6 parallel GETs', gp.every((x) => x.status === 200), { ms: Math.round(performance.now() - t0), statuses: gp.map((x) => x.status) });
+    const big = new Uint8Array(2 * 1024 * 1024).fill(7);
+    t0 = performance.now(); r = await put('/big.bin', big); const upMs = performance.now() - t0;
+    t0 = performance.now(); const gb = await fetch(D + '/big.bin', { cache: 'no-store' }); const bl = (await gb.arrayBuffer()).byteLength; const dnMs = performance.now() - t0;
+    rec('2 MB upload / download', bl === big.length, { up_MBps: +(2 / (upMs / 1000)).toFixed(2), down_MBps: +(2 / (dnMs / 1000)).toFixed(2), putStatus: r.status });
+    const root = await (await fetch(R + '/', { cache: 'no-store' })).text(); const sp = root.match(/id="spaceStatus" free="(\d+)" total="(\d+)" block="(\d+)"/);
+    rec('space status in root listing', !!sp, sp ? { freeGB: +(sp[1] * sp[3] / 1e9).toFixed(1), totalGB: +(sp[2] * sp[3] / 1e9).toFixed(1) } : 'not found');
+  } catch (e) { rec('probe crashed', false, String(e && e.stack || e)); }
+  st.textContent = 'cleaning up...';
+  try { await cleanup('/_probe'); const d = await rq('DELETE', D); rec('cleanup of _probe', d.status === 204 || d.status === 200, d.status); } catch (e) { rec('cleanup', false, String(e)); }
+  st.textContent = 'done. Copy the JSON below and paste it back.';
+  document.getElementById('go').disabled = false;
+}
+document.getElementById('go').onclick = run;
+document.getElementById('copy').onclick = () => { const t = document.getElementById('json'); t.select(); try { navigator.clipboard.writeText(t.value); } catch { document.execCommand('copy'); } };
+</script></body></html>

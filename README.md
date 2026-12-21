@@ -1,0 +1,108 @@
+# StickOS
+
+I have a SanDisk Connect Wireless Stick (SDWS4) that SanDisk stopped caring about years ago. It turns out the stick
+will happily serve any HTML file you put on it, and its file API (a WebDAV-ish thing under `/myconnect/`) lets a page
+read and write files too. So: web apps that live on the stick, open from any phone or laptop on its Wi-Fi, and keep
+their data as plain files on the SD card. No firmware changes.
+
+This repo has the small framework that makes that practical (launcher, installer, SDK), an app catalog you can host on
+GitHub Pages, and two apps: **Notes** and **Vault**, a KeePass-compatible password manager.
+
+Everything ends up under one folder on the stick:
+
+    /myconnect/stickos/
+      launcher.html, sdk/, lib/     the launcher and SDK
+      registry.json                 what's installed
+      apps/<id>/                    the apps
+      appdata/<id>/                 each app's data (Vault's .kdbx files live here)
+
+## Install it
+
+The stick's own web UI can't upload folders, and uploading from scripts has a catch (see [docs/API.md](docs/API.md)),
+so the easy route is a single HTML file that installs everything from your browser:
+
+1. Join the stick's Wi-Fi.
+2. Upload `dist/stickos-bootstrap.html` with the stock web UI at `http://172.25.63.1/myconnect/`.
+3. Open it and press Install.
+4. Go to `http://172.25.63.1/myconnect/stickos/launcher.html`.
+
+You can also run `node tools/deploy.mjs http://172.25.63.1 --app apps/notes --app apps/vault` from a computer on the
+stick's Wi-Fi. That worked against my mock but not against my real stick (it rejects larger uploads from Node), so
+treat it as best effort.
+
+If you change the code, rebuild the bootstrap with `node tools/make-bootstrap.mjs`.
+
+## Vault
+
+A password manager that stores a normal KDBX file at `/stickos/appdata/vault/<name>.kdbx`. The same file opens in
+KeePassXC, KeePassDX, Strongbox and so on, so you can copy it off the stick or sync it however you like.
+
+What it does:
+
+- Reads KDBX 3.1 and 4.x (AES-KDF or Argon2, AES-256 or ChaCha20) and saves as KDBX 4. Twofish databases aren't supported.
+- Password and/or key file.
+- Groups, tags, custom and hidden fields, attachments, expiry dates, entry history with restore, recycle bin, search.
+- TOTP codes, a password/passphrase generator, and a health report (weak, reused, expired, old).
+- CSV import and export, changing the password/key file/KDF.
+- Careful saving: write to a temp file, move it into place, read it back and compare. If another device changed the
+  file in the meantime, the two versions are merged by entry UUID and modification time instead of one overwriting the other.
+- Auto-lock, clipboard clearing, auto-save.
+
+Things to know:
+
+- The stick serves plain HTTP, so browsers don't give pages `crypto.subtle`. All the crypto is pure JavaScript
+  ([noble](https://github.com/paulmillr/noble-hashes) libraries), and Argon2 is noticeably slower than in native apps.
+  Use the Balanced or Fast key derivation on an older phone. Settings has a benchmark button.
+- Anyone on the stick's Wi-Fi can download the encrypted file. Set a WPA password on the stick and use a long master password.
+- I checked it against KeePass databases written by other software (the pykeepass test files) and the other way round,
+  but it's new code. Keep a backup of anything you care about. It keeps one `.bak` copy per session next to the database.
+
+## Writing an app
+
+An app is a folder with a `manifest.json` and whatever HTML/JS/CSS it needs:
+
+```json
+{ "id": "notes", "name": "Notes", "version": "1.0.0", "entry": "index.html", "icon": "icon.svg", "permissions": ["storage"] }
+```
+
+```js
+import { appStorage } from '/myconnect/stickos/sdk/stick.js';
+const fs = appStorage('notes');                 // limited to /stickos/appdata/notes
+await fs.writeJSONAtomic('/todo.json', { items: [] });
+const todo = await fs.readJSON('/todo.json', { items: [] });
+```
+
+`node tools/pack.mjs apps/notes` builds `dist/notes-1.0.0.stickapp` (a renamed zip). In the launcher choose
+**+ Install** and pick the file.
+
+## App catalog
+
+The workflow in `.github/workflows/release.yml` runs the tests, packs every app in `apps/` and publishes a
+`catalog.json` plus the packages to GitHub Pages. To use it, enable Pages for your fork (Settings, Pages, Source:
+GitHub Actions). In the launcher choose **+ Install, From a catalog** and paste
+`https://<you>.github.io/<repo>/catalog.json`. The stick needs internet for that (turn on its pass-through mode).
+Downloads are checked against the SHA-256 in the catalog.
+
+## Security, plainly
+
+- No accounts, no HTTPS. Anyone on the stick's Wi-Fi can read, replace or delete any file. Set a WPA password.
+- All apps share one origin, so they are not isolated from each other. `permissions` in the manifest is just a label. Only install apps you trust.
+- Someone on the Wi-Fi could also overwrite an app's JavaScript. For anything sensitive, a native app that carries its
+  own code and uses the stick only as encrypted storage is the safer design.
+
+## Development
+
+    npm install
+    npm test                  # end-to-end checks against a fake stick, plus the Vault tests
+    npm run mock              # fake stick on http://localhost:8080/myconnect/
+    npm run build:vault       # rebuild apps/vault/lib/crypto.js from build/vault-crypto
+
+`tools/mock-stick.mjs` imitates the stick, including its quirks. The Vault tests use the pykeepass sample databases if
+you fetch them with `tools/fetch-fixtures.sh` (they're GPL data, so they aren't in this repo) and skip them otherwise.
+
+`device/stickos/probe.html` is a page you can open on a real stick to check how it behaves (content types, MOVE
+semantics, speed). `tools/diagnose*.mjs` are the scripts I used to work out the upload problem.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
