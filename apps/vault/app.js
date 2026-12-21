@@ -116,7 +116,7 @@ async function importDialog() {
     if (!/\.kdbx$/i.test(f.name)) throw new Error('Choose a .kdbx file');
     if (f.bytes[0] !== 0x03 || f.bytes[1] !== 0xd9 || f.bytes[2] !== 0xa2 || f.bytes[3] !== 0x9a) throw new Error('This is not a KeePass 2.x database');
     if ((await listVaults()).some((v) => v.name === f.name)) { if (!(await confirmDlg('Replace?', `${f.name} already exists on the stick. Replace it? A .bak copy of the old one is kept.`, 'Replace', true))) return; try { await fs.write('/' + f.name + '.bak', await fs.readBytes('/' + f.name)); } catch {} }
-    await fs.write('/' + f.name, f.bytes); toast('Imported ' + f.name); showLock();
+    await fs.writeAtomic('/' + f.name, f.bytes); toast('Imported ' + f.name); showLock();
   } catch (e) { toast(errText(e), true); }
 }
 
@@ -326,7 +326,7 @@ function settingsDialog() {
     h('label', {}, f.bin, ' Use Recycle Bin when deleting'), h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', {}, 'Keep history items per entry (-1 = unlimited)'), f.hi), h('div', { class: 'grow' }, h('label', {}, 'History size limit (MB)'), f.hs)), h('label', {}, 'Encryption'), f.cipher,
     h('label', {}, 'Key derivation'), kdfInfo, h('div', { class: 'row', style: 'margin-top:6px' }, h('div', { class: 'grow' }, preset), h('button', { onclick: applyKdf }, 'Apply')), bench,
     h('div', { style: 'margin-top:10px' }, h('button', { onclick: () => { dd.close(); credDialog(); } }, 'Change password / key file…')),
-    h('div', { class: 'sep' }, 'This browser'), h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', {}, 'Auto-lock after (minutes, 0 = never)'), f.lock), h('div', { class: 'grow' }, h('label', {}, 'Clear clipboard after (s, 0 = never)'), f.clip)), h('label', {}, f.auto, ' Save automatically after each change'), h('label', {}, f.safe, ' Safe save: temp file + rename (off by default: the rename makes the stick delete a file, which can crash its Wi-Fi). With it off, saves overwrite in place; a .bak copy is kept.'),
+    h('div', { class: 'sep' }, 'This browser'), h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', {}, 'Auto-lock after (minutes, 0 = never)'), f.lock), h('div', { class: 'grow' }, h('label', {}, 'Clear clipboard after (s, 0 = never)'), f.clip)), h('label', {}, f.auto, ' Save automatically after each change'), h('label', {}, f.safe, ' Safe save: temp file + rename (off by default). Normally a save deletes the old file and writes the new one, and a .bak copy is kept.'),
     h('div', { class: 'sep' }, 'About'), h('dl', { class: 'kv' }, h('dt', {}, 'Format'), h('dd', {}, 'KDBX ' + s.version + ' (saved as KDBX 4)'), h('dt', {}, 'Last written by'), h('dd', {}, s.generator || '—'), h('dt', {}, 'Password changed'), h('dd', {}, fmtDate(s.masterKeyChanged)), h('dt', {}, 'Entries'), h('dd', {}, String(d.allEntries().length))), err, pr.el), [h('button', { onclick: () => dd.close() }, 'Cancel'), ok]);
 }
 function credDialog() {

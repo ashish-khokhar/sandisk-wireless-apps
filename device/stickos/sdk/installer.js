@@ -89,7 +89,8 @@ export async function verifyAndRepair(fs, items, { rounds = 4, onLog = () => {} 
     onLog(`round ${round}: ${bad.length} file(s) did not read back correctly, rewriting`);
     for (const it of bad) {
       repaired.add(it.path);
-      await fs.write(it.path, it.bytes); // overwrite in place: no delete
+      await fs.remove(it.path).catch(() => {});
+      await fs.write(it.path, it.bytes);
     }
   }
   throw new Error('The stick keeps returning damaged data for: ' + items.map((i) => i.path).slice(0, 5).join(', ') + '. Try again after restarting the stick.');
@@ -108,9 +109,9 @@ export async function installPackage(fs, bytes, { unzipSync, onProgress = () => 
   if (cur && !allowDowngrade && cmpVer(manifest.version, cur.version) < 0) {
     throw new Error(`${manifest.id} ${cur.version} is already installed (package is ${manifest.version})`);
   }
-  // Files are written straight into the app's folder (overwriting older versions). No staging folder, no rename,
-  // no delete: this stick can drop its Wi-Fi when it has to delete things. Files that a newer version no longer ships
-  // are left behind, which is harmless. verifyAndRepair below catches a half-written install.
+  // Files are written straight into the app's folder, replacing older versions. No staging folder and no rename
+  // (this stick handled the old folder swap badly). Files that a newer version no longer ships are left behind,
+  // which is harmless. verifyAndRepair below catches a half-written install.
   const final = join(APPS_DIR, manifest.id);
   const names = Object.keys(files);
   let done = 0;

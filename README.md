@@ -33,8 +33,9 @@ treat it as best effort.
 The installer reads every file back after writing and repairs any the stick damaged (it has been seen to put one
 file's bytes on top of another). If a page is ever blank, run the bootstrap again.
 
-Deleting things seems to crash this stick's Wi-Fi, so installs and upgrades overwrite in place and never delete.
-Avoid big deletes in the stock UI too, if you can.
+Deleting a big folder has crashed this stick's Wi-Fi, and a half-finished delete can leave a folder that crashes it when
+opened. So there's no folder swapping or renaming: installs and upgrades write into the app's folder in place, and
+file saves delete the old file and write the new one. Avoid big deletes in the stock UI.
 
 If you change the code, rebuild the bootstrap with `node tools/make-bootstrap.mjs`.
 
@@ -57,7 +58,7 @@ What it does:
 - Groups, tags, custom and hidden fields, attachments, expiry dates, entry history with restore, recycle bin, search.
 - TOTP codes, a password/passphrase generator, and a health report (weak, reused, expired, old).
 - CSV import and export, changing the password/key file/KDF.
-- Careful saving: write the file, read it back and compare, and keep a `.bak`. There's an optional safe-save mode (temp file + rename), off by default because the rename makes the stick delete a file. If another device changed the
+- Careful saving: write the file, read it back and compare, and keep a `.bak`. There's an optional safe-save mode (temp file + rename), off by default. If another device changed the
   file in the meantime, the two versions are merged by entry UUID and modification time instead of one overwriting the other.
 - Auto-lock, clipboard clearing, auto-save.
 

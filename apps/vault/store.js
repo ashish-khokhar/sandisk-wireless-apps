@@ -5,7 +5,7 @@ import { sha256 } from './lib/crypto.js';
 import { hex } from './kdbx/format.js';
 
 export const fs = appStorage('vault');
-/** safe = write a temp file and rename it over the database. Safer if the Wi-Fi drops mid-save, but the rename makes the stick delete a file, which can crash it. */
+/** Default: delete the old file and write the new one (a .bak is kept). safe = write a temp file and rename it over the database instead. */
 export const config = { safe: false };
 const sig = (st) => (st ? `${st.size}|${st.mtime ? +st.mtime : ''}` : '');
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);

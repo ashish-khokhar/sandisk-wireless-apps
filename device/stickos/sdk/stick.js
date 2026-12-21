@@ -79,8 +79,7 @@ export class StickFS {
    * @param {number} [o.concurrency]  the stick is tiny (Connection: close), default 1
    * @param {boolean} [o.sendDate]    send X-AirStash-Date on PUT/MKCOL (default false: the stick answered 500 to our date format)
    */
-  constructor({ origin, root = '/myconnect', fetch: f, concurrency = 1, sendDate = false, retries = 2, noDelete = true } = {}) {
-    this.noDelete = noDelete; // this stick has been seen to drop its Wi-Fi on deletes, so avoid them unless asked
+  constructor({ origin, root = '/myconnect', fetch: f, concurrency = 1, sendDate = false, retries = 2 } = {}) {
     this.origin = origin ?? (typeof location !== 'undefined' ? location.origin : '');
     this.root = root.replace(/\/$/, '');
     this._fetch = f ?? globalThis.fetch.bind(globalThis);
@@ -250,9 +249,13 @@ export class StickFS {
    */
   async writeAtomic(path, data, opts) {
     path = normPath(path);
-    // Default on this stick: plain overwrite. The rename-over below makes the stick delete the old file, which can crash it.
-    // Pass { safe: true } to get the temp-file-and-rename behaviour (never leaves a half-written file if the Wi-Fi drops).
-    if (this.noDelete && !(opts && opts.safe)) return this.write(path, data, opts);
+    // Default: delete the old file, then write the new one. No rename (MOVE), which this stick handles badly.
+    // There is a short moment with no file if the Wi-Fi drops between the two steps, so callers keep a .bak.
+    // Pass { safe: true } for the temp-file-and-rename behaviour instead.
+    if (!(opts && opts.safe)) {
+      await this.remove(path).catch((e) => { if (e.status !== 404) throw e; });
+      return this.write(path, data, opts);
+    }
     const tmp = `${path}.tmp${Math.random().toString(36).slice(2, 8)}`;
     await this.write(tmp, data, opts);
     try { await this.move(tmp, path, { overwrite: true }); }
