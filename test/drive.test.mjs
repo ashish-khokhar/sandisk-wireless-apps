@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { exifThumb } from '../apps/drive/exif.js';
 import { parseID3 } from '../apps/drive/id3.js';
+import { formEncode } from '../apps/drive/settings.js';
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
 // a minimal JPEG: SOI, APP1(Exif, little-endian TIFF, IFD0 empty, IFD1 -> thumbnail), then image data
@@ -27,4 +28,5 @@ const tag = Uint8Array.from([...Buffer.from('ID3'), 3, 0, 0, ...syn(frames.lengt
 const t = parseID3(tag);
 ok(t.title === 'Hello' && t.artist === 'World', 'id3 title/artist');
 ok(Object.keys(parseID3(Uint8Array.from([1, 2, 3]))).length === 0, 'no tag -> empty');
+ok(formEncode({ group: 'saved', action: 'save', ssid: 'My Wi-Fi €', password: 'p@ss&w=d' }) === 'group=saved&action=save&ssid=My+Wi-Fi+%A4&password=p%40ss%26w%3Dd', 'form encoding (latin-9, reserved chars)');
 console.log(`drive helpers: ${n} checks passed`);

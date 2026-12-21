@@ -40,3 +40,47 @@ export async function postSettings(fields, { restart = false } = {}) {
   if (!r.ok) throw new Error('POST answered ' + r.status);
   return text;
 }
+
+// ---- home Wi-Fi ("pass-through"): the stick joins your router so everyone at home can reach it ----------------------
+// Requests as the stock app makes them: POST group=scan; GET ?group=scan / ?group=saved; POST group=saved with
+// action=save|delete|connect; POST sidelinken=true|false. SSIDs and passwords go out as single-byte text (ISO-8859-x).
+const LATIN9 = { '€': 0xa4, 'Š': 0xa6, 'š': 0xa8, 'Ž': 0xb4, 'ž': 0xb8, 'Œ': 0xbc, 'œ': 0xbd, 'Ÿ': 0xbe };
+export function formEncode(fields) {
+  const enc = (s) => [...String(s)].map((ch) => {
+    const c = ch.codePointAt(0), b = LATIN9[ch] ?? (c < 256 ? c : 0x3f);
+    return /[A-Za-z0-9*\-._]/.test(ch) ? ch : b === 0x20 ? '+' : '%' + b.toString(16).toUpperCase().padStart(2, '0');
+  }).join('');
+  return Object.entries(fields).map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');
+}
+async function form(fields) {
+  const r = await fetch('/settings.xml', { method: 'POST', body: formEncode(fields), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+  const text = await r.text();
+  if (!r.ok) throw new Error('the stick answered ' + r.status);
+  return (text.match(/<status[^>]*>([^<]*)<\/status>/) || [])[1] || '';
+}
+const parseNets = (text) => [...new DOMParser().parseFromString(text, 'text/xml').getElementsByTagName('ssid')].map((e) => {
+  const g = (k) => e.getAttribute(k) ?? e.getElementsByTagName(k)[0]?.textContent ?? '';
+  return { name: g('name') || e.textContent.trim(), security: (g('security') || 'none').toLowerCase(), rssi: +g('rssi') || null, connected: g('connected') === 'true' };
+}).filter((n) => n.name);
+const getGroup = async (g) => (await fetch('/settings.xml?group=' + g, { cache: 'no-store' })).text();
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Ask the stick to look for Wi-Fi networks, then wait for the list (it takes several seconds). */
+export async function scanNetworks(onTick) {
+  await form({ group: 'scan' });
+  for (let i = 0; i < 20; i++) {
+    await sleepMs(2000); onTick?.(i);
+    const t = await getGroup('scan');
+    if (/<status[^>]*>\s*scanning/.test(t)) continue;
+    const nets = parseNets(t); if (nets.length) return nets.sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999));
+  }
+  return [];
+}
+export const savedNetworks = async () => { const t = await getGroup('saved'); return /<status[^>]*>\s*locked/.test(t) ? null : parseNets(t); };
+export const saveNetwork = (ssid, security, password) => form({ group: 'saved', action: 'save', ssid, security, ...(security !== 'none' ? { password } : {}) });
+export const removeNetwork = (ssid) => form({ group: 'saved', action: 'delete', ssid });
+export const connectNetwork = (ssid) => form({ group: 'saved', action: 'connect', ssid });
+export const setSidelink = (on) => form({ sidelinken: on ? 'true' : 'false' });
+export const setAp = (on) => form({ ap: on ? 'true' : 'false' });
+/** Home-network state out of a parsed settings.xml. */
+export const homeState = (st) => ({ enabled: st.get('sidelink/enabled', 'sidelinken') === 'true', status: st.get('client/status'), ip: st.get('client/ip'), ap: st.get('ap'), ssid: st.get('client/ssid', 'client/name') });

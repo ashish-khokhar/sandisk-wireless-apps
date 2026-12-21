@@ -59,8 +59,10 @@ install on your phone. Open it from the launcher.
 - **Backup**: copy photos and videos from your phone to the stick (already-copied ones are skipped), and keep contact
   files (`.vcf`). A web page can't run in the background, so it's a button you press, not an automatic backup.
 - **Device**: free space, firmware, battery and the other things the stick reports, and the safe settings (Wi-Fi name,
-  power-save timeout, channel). Password and pass-through setup stay with the stock web UI, because a typo there can
-  lock you out.
+  power-save timeout, channel).
+- **Home Wi-Fi**: scan for your router, save it with its password and connect. The stick then also joins your home
+  network, so everyone at home can use it without switching Wi-Fi. It keeps its own Wi-Fi as well, so you can always
+  get back in. The Device tab shows the stick's address on your home network once it's connected.
 
 The stick has no media index, so the first visit to Photos, Videos or Music walks the folders once (slow on a big
 card) and remembers the result. Press Rescan after adding files.

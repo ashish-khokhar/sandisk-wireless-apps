@@ -5,7 +5,7 @@ import { $, h, fmtSize, fmtDate, fmtTime, kindOf, ICON, toast, sleep, sortBy } f
 import { thumbFor, lazy } from './thumbs.js';
 import { fs, scan, cached } from './library.js';
 import { readTags } from './id3.js';
-import { readSettings, readSpace, postSettings } from './settings.js';
+import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState } from './settings.js';
 
 const view = $('view');
 const TABS = [['files', 'Files'], ['photos', 'Photos'], ['videos', 'Videos'], ['music', 'Music'], ['backup', 'Backup'], ['device', 'Device']];
@@ -364,17 +364,62 @@ async function deviceView() {
   if (card) rows.push(['Card', card]);
   view.append(h('div', { class: 'card' }, h('h2', {}, 'This device'), h('table', { class: 'kv' }, rows.map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))));
 
+  view.append(homeCard(st));
   const ssid = h('input', { value: st.get('ssid') }), tmo = h('input', { type: 'number', min: 0, value: st.get('timeout'), style: 'width:7em' }), ch = h('input', { type: 'number', min: 1, max: 13, value: st.get('channel'), style: 'width:7em' });
   const apply = (fields, opts, what, warn) => async () => {
     if (!(await confirmBox(`${what}\n\n${warn}`, 'Apply'))) return;
     try { const r = await postSettings(fields, opts); toast('Stick answered: ' + r.replace(/<[^>]+>/g, ' ').trim().slice(0, 80)); } catch (e) { toast(e.message, 6000); }
   };
   view.append(h('div', { class: 'card' }, h('h2', {}, 'Change settings'),
-    h('p', { class: 'muted' }, 'These use the same requests as the original app. The stick restarts its Wi-Fi after some of them, so this page will lose connection for a moment. Password and home-network (pass-through) setup are left to the stock web UI on purpose: a typo there can lock you out.'),
+    h('p', { class: 'muted' }, 'These use the same requests as the original app. The stick restarts its Wi-Fi after some of them, so this page will lose connection for a moment. The stick’s own Wi-Fi password is still set from the stock web UI.'),
     h('p', {}, 'Wi-Fi name ', ssid, ' ', h('button', { onclick: apply({ ssid: ssid.value }, { restart: true }, `Rename the Wi-Fi to “${ssid.value}”?`, 'You will have to reconnect your phone to the new name.') }, 'Change')),
     h('p', {}, 'Power-save timeout ', tmo, ' ', h('button', { onclick: apply({ timeout: tmo.value }, {}, `Set the power-save timeout to ${tmo.value}?`, 'The stick sleeps after this long without activity.') }, 'Change')),
     h('p', {}, 'Wi-Fi channel ', ch, ' ', h('button', { onclick: apply({ channel: ch.value }, { restart: true }, `Switch to channel ${ch.value}?`, 'Wi-Fi will restart.') }, 'Change'))));
   view.append(h('details', { class: 'card' }, h('summary', {}, 'Everything the stick reported'), h('table', { class: 'kv' }, Object.entries(st.values).map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))));
+}
+
+// Home Wi-Fi: let the stick join your router, so the whole family can reach it any time (the old app called it pass-through).
+function homeCard(st) {
+  const hs = homeState(st); const box = h('div', { class: 'card' }); const out = h('div'); const saved = h('div'); const scanBox = h('div');
+  const msg = (t) => { out.textContent = t; };
+  const stateText = () => (hs.status === 'connected' ? `Connected to your router${hs.ssid ? ' “' + hs.ssid + '”' : ''}. Address: ${hs.ip || 'unknown'}` : hs.status ? `Status: ${hs.status}` : 'Not connected to a router.');
+  const ssid = h('input', { placeholder: 'Network name (SSID)' }), pw = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'off' });
+  const sec = h('select', {}, [['wpa', 'WPA / WPA2'], ['wep', 'WEP'], ['none', 'Open (no password)']].map(([v, t]) => h('option', { value: v }, t)));
+  const useHome = h('input', { type: 'checkbox', checked: hs.enabled, onchange: async () => { try { await setSidelink(useHome.checked); msg(useHome.checked ? 'Home Wi-Fi turned on.' : 'Home Wi-Fi turned off.'); } catch (e) { useHome.checked = !useHome.checked; msg(e.message); } } });
+  async function waitConnected(name) {
+    for (let i = 0; i < 25; i++) {
+      await sleep(2500); let s2; try { s2 = homeState(await readSettings()); } catch { msg('Waiting for the stick (its Wi-Fi may be restarting)…'); continue; }
+      if (s2.status === 'connected') { Object.assign(hs, s2); msg(`Connected to “${name}”. The stick’s address on your home network is ${s2.ip}. Open http://${s2.ip}/myconnect/stickos/launcher.html from any device on that network.`); return; }
+      if (s2.status === 'failed') { msg('The stick couldn’t join that network. Check the password and that the router is in range.'); return; }
+      msg(`Connecting to “${name}”… (${s2.status || 'working'})`);
+    }
+    msg('Still not connected after a minute. Check the password, or try again closer to the router.');
+  }
+  async function connect(name) { try { await connectNetwork(name); msg(`Connecting to “${name}”…`); await waitConnected(name); } catch (e) { msg('Connect failed: ' + e.message); } }
+  async function drawSaved() {
+    saved.textContent = 'Loading…'; let l = null; try { l = await savedNetworks(); } catch (e) { saved.textContent = 'Could not read saved networks: ' + e.message; return; }
+    saved.textContent = ''; if (l === null) { saved.append(h('p', { class: 'muted' }, 'The stick is busy; try again in a moment.')); return; }
+    if (!l.length) saved.append(h('p', { class: 'muted' }, 'No saved networks yet.'));
+    for (const n of l) saved.append(h('div', { class: 'row' }, h('span', { class: 'ic' }, '📶'), h('span', { class: 'nm' }, h('b', {}, n.name), h('small', {}, n.connected ? 'Connected' : n.security)),
+      h('button', { onclick: () => connect(n.name) }, 'Connect'),
+      h('button', { class: 'danger', onclick: async () => { if (await confirmBox(`Forget “${n.name}”?`, 'Forget')) { try { await removeNetwork(n.name); drawSaved(); } catch (e) { msg(e.message); } } } }, 'Forget')));
+  }
+  const scanBtn = h('button', { onclick: async () => {
+    scanBtn.disabled = true; scanBox.textContent = 'Looking for networks… (about 10 seconds)';
+    try { const nets = await scanNetworks(); scanBox.textContent = ''; if (!nets.length) scanBox.append(h('p', { class: 'muted' }, 'No networks found. Try again.'));
+      for (const n of nets) scanBox.append(h('div', { class: 'row', onclick: () => { ssid.value = n.name; sec.value = n.security.startsWith('wpa') ? 'wpa' : n.security === 'wep' ? 'wep' : 'none'; pw.focus(); } }, h('span', { class: 'ic' }, '📶'), h('span', { class: 'nm' }, h('b', {}, n.name), h('small', {}, `${n.security}${n.rssi != null ? ' · ' + n.rssi + ' dBm' : ''}`))));
+    } catch (e) { scanBox.textContent = 'Scan failed: ' + e.message; } scanBtn.disabled = false; } }, 'Scan for networks');
+  box.append(h('h2', {}, 'Home Wi-Fi'),
+    h('p', { class: 'muted' }, 'Lets the stick join your home router, so you and your family can use it from any device at home without switching Wi-Fi. The stick keeps its own Wi-Fi too, so you can always get back in.'),
+    h('p', {}, stateText()), h('p', {}, h('label', {}, useHome, ' Use home Wi-Fi')),
+    h('h3', { class: 'month' }, 'Saved networks'), saved,
+    h('h3', { class: 'month' }, 'Add a network'), h('div', { class: 'bar' }, scanBtn), scanBox,
+    h('div', { class: 'bar' }, ssid, sec, pw),
+    h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async () => {
+      const name = ssid.value.trim(); if (!name) return msg('Enter the network name first.');
+      if (sec.value !== 'none' && !pw.value) return msg('Enter the Wi-Fi password.');
+      try { msg('Saving…'); await saveNetwork(name, sec.value, pw.value); await setSidelink(true); useHome.checked = true; pw.value = ''; await drawSaved(); await connect(name); } catch (e) { msg('Could not save: ' + e.message); } } }, 'Save and connect')), out);
+  drawSaved(); return box;
 }
 
 // ---------------------------------------------------------------- tabs

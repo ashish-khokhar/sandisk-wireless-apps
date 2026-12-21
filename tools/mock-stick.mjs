@@ -22,7 +22,7 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
     return p === root || p.startsWith(root + path.sep) ? p : null;
   };
 
-  const m = { posted: [] };
+  const m = { posted: [], saved: [], sidelink: 'false' };
   const server = http.createServer(async (req, res) => {
     const send = (code, body = '', headers = {}) => { res.writeHead(code, { Connection: 'close', ...headers }); res.end(body); };
     let u;
@@ -34,8 +34,20 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
     if (cm) { u = cm[1]; viaCache = true; }
     if (u === '/settings.xml') {
       // shaped after the fields the stock SanDisk app reads (SSID, firmware, battery, card...); the real layout isn't documented
-      if (req.method === 'POST') { let body = ''; req.on('data', (c) => (body += c)); return req.on('end', () => { m.posted.push(body); send(200, '<status>ok</status>', { 'Content-Type': 'text/xml' }); }); }
-      return send(200, `<?xml version="1.0"?><settings><ssid>MockStick</ssid><version>4.1.0</version><numericversion>4100</numericversion><serial>MOCK0001</serial><model>A03E</model><hostname>airstash</hostname><channel>6</channel><timeout>10</timeout><battery><voltage>3950</voltage></battery><card><format>exfat</format><mounted>true</mounted></card></settings>`, { 'Content-Type': 'text/xml' });
+      const q = new URL(req.url, 'http://x').searchParams;
+      if (req.method === 'POST') { let body = ''; req.on('data', (c) => (body += c)); return req.on('end', () => {
+        m.posted.push(body); const f = new URLSearchParams(body);
+        if (f.get('group') === 'scan') m.scanAt = Date.now();
+        if (f.get('group') === 'saved' && f.get('action') === 'save') { m.saved = m.saved.filter((n) => n.name !== f.get('ssid')); m.saved.push({ name: f.get('ssid'), security: f.get('security') }); }
+        if (f.get('group') === 'saved' && f.get('action') === 'delete') m.saved = m.saved.filter((n) => n.name !== f.get('ssid'));
+        if (f.get('group') === 'saved' && f.get('action') === 'connect') { m.client = { ssid: f.get('ssid'), status: 'connecting', at: Date.now() }; }
+        if (f.has('sidelinken')) m.sidelink = f.get('sidelinken');
+        send(200, '<status>ok</status>', { 'Content-Type': 'text/xml' }); }); }
+      const nets = (l) => l.map((n) => `<ssid name="${n.name}" security="${n.security}" rssi="${n.rssi ?? -60}" connected="${m.client?.status === 'connected' && m.client.ssid === n.name}"/>`).join('');
+      if (q.get('group') === 'scan') return send(200, Date.now() - (m.scanAt || 0) < 1500 ? '<status>scanning</status>' : `<scan>${nets([{ name: 'HomeNet', security: 'wpa2', rssi: -48 }, { name: 'Neighbour', security: 'wep', rssi: -80 }])}</scan>`, { 'Content-Type': 'text/xml' });
+      if (q.get('group') === 'saved') return send(200, `<saved>${nets(m.saved)}</saved>`, { 'Content-Type': 'text/xml' });
+      if (m.client?.status === 'connecting' && Date.now() - m.client.at > 2500) m.client.status = 'connected';
+      return send(200, `<?xml version="1.0"?><settings><ssid>MockStick</ssid><version>4.1.0</version><numericversion>4100</numericversion><serial>MOCK0001</serial><model>A03E</model><hostname>airstash</hostname><channel>6</channel><timeout>10</timeout><sidelink><enabled>${m.sidelink}</enabled></sidelink><client><status>${m.client?.status || 'unknown'}</status><ip>${m.client?.status === 'connected' ? '192.168.1.50' : '0.0.0.0'}</ip><ssid>${m.client?.ssid || ''}</ssid></client><battery><voltage>3950</voltage></battery><card><format>exfat</format><mounted>true</mounted></card></settings>`, { 'Content-Type': 'text/xml' });
     }
     if (!u.startsWith('/myconnect')) return send(404, 'Not found');
     if (noDirect && req.method === 'GET' && !viaCache && !u.endsWith('/')) return send(404, 'Not found');
