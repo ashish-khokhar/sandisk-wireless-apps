@@ -104,6 +104,7 @@ export async function saveRegistry(fs, reg) { await fs.writeJSONAtomic(REGISTRY,
  */
 export async function installPackage(fs, bytes, { unzipSync, onProgress = () => {}, allowDowngrade = false } = {}) {
   const { manifest, files } = readPackage(bytes, unzipSync);
+  if (typeof fs.checkWritable === 'function') await fs.checkWritable('/stickos');
   const reg = await loadRegistry(fs);
   const cur = reg.apps.find((a) => a.id === manifest.id);
   if (cur && !allowDowngrade && cmpVer(manifest.version, cur.version) < 0) {

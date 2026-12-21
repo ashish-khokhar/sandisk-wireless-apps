@@ -57,6 +57,11 @@ jobs:
           SUFFIX=$([ "$SIGNED" = release ] && echo "" || echo "-test")
           cp mobile/android/app/build/outputs/apk/release/app-release.apk "StickOS-$VERSION$SUFFIX.apk"
           "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "StickOS-$VERSION$SUFFIX.apk" | head -3 || true
+          # every file build-mobile put in assets/www must be inside the APK (aapt quietly skips some names)
+          (cd mobile/android/app/src/main/assets && find www -type f | sed 's#^#assets/#' | sort) > want.txt
+          unzip -Z1 "StickOS-$VERSION$SUFFIX.apk" 'assets/*' | sort > got.txt
+          if ! diff <(cat want.txt) <(grep -Fx -f want.txt got.txt); then echo "::error::files missing from the APK (above)"; exit 1; fi
+          echo "all $(wc -l < want.txt) web files are in the APK"
           ls -la StickOS-*.apk
 
       - uses: actions/upload-artifact@v4

@@ -118,6 +118,12 @@ full), `notfound`, `locked` (busy, try again), `scanning`, `none`.
 
 ## Home network: what to expect
 
+- With the web login on, everything over the home network asks for it (HTTP Digest, `qop="auth"`, realm = the
+  stick's Wi-Fi name), `/settings.xml` included. On its own Wi-Fi nothing asks.
+- Updating over the home network has been refused with 403. Updates and installs now check that the stick takes a
+  write first, and every file replacement writes the new copy under a temporary name before touching the old one, so
+  a refusal never leaves a file missing.
+
 - Once a network is saved, the stick joins it on its own whenever it's in range. The LED blinks twice when it connects.
 - Your phone has to be on the stick's own Wi-Fi to change these settings. The app refused to change them over the home
   network.

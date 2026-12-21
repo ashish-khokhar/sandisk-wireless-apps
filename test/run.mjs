@@ -96,6 +96,27 @@ async function suite(label, mockOpts) {
     assert.deepEqual(rep.removed, ['drive']);
     assert.ok(!fs.existsSync(path.join(mock.root, 'stickos/apps/drive')) && !fs.existsSync(path.join(mock.root, 'stickos/appdata/drive')));
     assert.deepEqual((await loadRegistry(sfs)).apps.map((x) => x.id), ['stick-manager']); ok('replacing app removes the old app, its data and its registry entry');
+
+    // a stick that refuses some writes (seen: 403 over the home network) must never be left without a file
+    let refuse = null;
+    const picky = new StickFS({ origin, fetch: (u, o = {}) => (refuse && refuse(String(u), o.method || 'GET') ? Promise.resolve(new Response('Forbidden', { status: 403 })) : fetch(u, o)), retries: 0 });
+    await sfs.write('/keep/me.txt', enc('old'));
+    let fails = 2; // write() retries a PUT once by itself: refuse both tries of the swap, then let the restore through
+    refuse = (u, m) => { if (m === 'PUT' && u.endsWith('/keep/me.txt') && fails > 0) { fails--; return true; } return false; };
+    await assert.rejects(picky.writeAtomic('/keep/me.txt', enc('new')), /put back/);
+    refuse = null;
+    assert.equal(await sfs.readText('/keep/me.txt'), 'old'); assert.deepEqual((await sfs.list('/keep')).map((e) => e.name), ['me.txt']); ok('write failing mid-swap: the old file is put back, no leftovers');
+    refuse = (u, m) => m === 'PUT';
+    await assert.rejects(picky.writeAtomic('/keep/me.txt', enc('new')), /403/);
+    refuse = null;
+    assert.equal(await sfs.readText('/keep/me.txt'), 'old'); ok('stick refusing every write: the old file is never deleted');
+    await picky.writeAtomic('/keep/me.txt', enc('new'));
+    assert.equal(await sfs.readText('/keep/me.txt'), 'new'); assert.deepEqual((await sfs.list('/keep')).map((e) => e.name), ['me.txt']); ok('normal replace leaves no temporary file');
+    refuse = (u, m) => m === 'PUT';
+    const before = JSON.stringify(await loadRegistry(sfs));
+    await assert.rejects(installPackage(picky, packDir('apps/notes').bytes, { unzipSync, allowDowngrade: true }), /refused to save a file .*nothing was changed/);
+    refuse = null;
+    assert.equal(JSON.stringify(await loadRegistry(sfs)), before); ok('install on a stick that refuses writes stops before touching anything');
     await uninstallApp(sfs, 'stick-manager', { keepData: false });
     return sfs;
   } finally { await mock.close(); }

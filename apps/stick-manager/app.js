@@ -5,11 +5,21 @@ import { $, h, fmtSize, fmtDate, fmtTime, kindOf, ICON, toast, sleep, sortBy } f
 import { thumbFor, lazy } from './thumbs.js';
 import { fs, scan, cached } from './library.js';
 import { readTags } from './id3.js';
+import { parseBattery, watchBattery, batteryShort } from './battery.js';
 import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState, describe, diagnostics, setPowerSave, setChannel, setWifiName, setWifiPassword, removeWifiPassword, checkPasswords, validWpaPassphrase, setWebLogin, removeWebLogin, validWebUser } from './settings.js';
 
 const view = $('view');
 // Opened inside the launcher, which already shows the name and a back button: don't show them twice.
 if (window.top !== window) { $('home').hidden = true; document.querySelector('#top h1').hidden = true; }
+// Battery in the header when opened on its own (inside the launcher, the launcher's bar already shows it)
+else {
+  const el = h('span', { id: 'batt', hidden: true }); document.querySelector('#top h1').after(el);
+  watchBattery((b) => {
+    if (!b) { el.hidden = true; return; }
+    el.hidden = false; el.className = b.low ? 'low' : b.charging || b.charged ? 'power' : '';
+    el.textContent = (b.charging ? '\u26A1 ' : '\u{1F50B} ') + batteryShort(b);
+  }, { every: 15000 });
+}
 const TABS = [['files', 'Files'], ['photos', 'Photos'], ['videos', 'Videos'], ['music', 'Music'], ['backup', 'Backup'], ['device', 'Device']];
 // Settings saved by the app when it was still called Drive: move them over once.
 try {
@@ -364,6 +374,7 @@ async function deviceView() {
     const used = space.total - space.free;
     view.append(h('div', { class: 'card' }, h('h2', {}, 'Storage'), h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(1, Math.round((used / space.total) * 100))}%` })), h('p', {}, `${fmtSize(used)} used of ${fmtSize(space.total)} · ${fmtSize(space.free)} free`)));
   }
+  view.append(batteryCard(st, my));
   view.append(diagCard());
   if (!st) { view.append(h('div', { class: 'card' }, h('h2', {}, 'Settings'), h('p', {}, 'This stick didn’t give up its settings (' + err + '). Everything else in Stick Manager still works.'))); return; }
   const d = describe(st);
@@ -375,7 +386,7 @@ async function deviceView() {
   view.append(h('div', { class: 'card' }, h('h2', {}, 'This device'), tr([
     ['Model', [d.model, d.buildModel].filter(Boolean).join(' / ')], ['Wi-Fi name', d.ssid], ['Host name', d.host], ['MAC address', d.mac],
     ['Firmware', fw + (/2050/.test(fw) || /^4\.1\.0/.test(d.firmware) ? ' — the last version SanDisk released' : '')], ['Firmware waiting to install', d.pendingFirmware && d.pendingFirmware !== '0' ? d.pendingFirmware : ''],
-    ['Battery', [d.battery, d.voltage && (d.voltage / 1000).toFixed(2) + ' V'].filter(Boolean).join(' · ')], ['USB mode', d.usb],
+    ['USB mode', d.usb],
     ['Own Wi-Fi security', d.wifiSecurity || 'none'], ['Web login', d.webAuth === 'all' ? `on, user \u201C${st.get('authowner') || 'owner'}\u201D (asked for through the home network only)` : d.webAuth ? 'off' : ''],
     ['Own Wi-Fi (access point)', d.apEnabled === 'false' ? 'off' : d.apEnabled ? 'on' : ''], ['Devices on its Wi-Fi', d.clients], ['Wi-Fi channel', d.channel],
     ['Power-save timer', d.timeout === '0' ? 'never' : d.timeout && d.timeout + ' min'],
@@ -386,6 +397,28 @@ async function deviceView() {
   ])));
   view.append(homeCard(st), webLoginCard(d, st), settingsCard(d, st));
   view.append(h('details', { class: 'card' }, h('summary', {}, 'Everything the stick reported (raw)'), tr(Object.entries(st.values).map(([a, b]) => [a, /wpapsk|authhash/i.test(a) ? '[hidden]' : b]))));
+}
+
+// Battery: what the stick reports, refreshed every 10 seconds while this tab is open.
+function batteryCard(st, my) {
+  const big = h('div', { class: 'battbig' }), meter = h('div', { class: 'meter batt' }, h('i')), rows = h('p', { class: 'muted' }), when = h('p', { class: 'muted small' });
+  const card = h('div', { class: 'card' }, h('h2', {}, 'Battery'), big, meter, rows, when,
+    h('p', { class: 'muted small' }, 'The stick reports one of six levels (critical, low, medium, high, charging, fully charged) and its cell voltage. The percentage is my estimate from the voltage, so treat it as a guide. Over about 4.3 V it\u2019s reading the charger, not the battery.'));
+  let last = 0;
+  const show = (b, err) => {
+    if (!b) { big.textContent = err ? 'Couldn\u2019t read the battery: ' + err.message : 'The stick didn\u2019t report a battery.'; return; }
+    last = Date.now();
+    big.textContent = b.charging ? '\u26A1 Charging' : b.charged ? '\u26A1 Fully charged (on power)' : `${b.label}${b.percent != null ? ` \u00B7 about ${b.percent}%` : ''}`;
+    big.className = 'battbig' + (b.low ? ' low' : b.charging || b.charged ? ' power' : '');
+    const level = b.charging || b.charged ? 100 : b.percent ?? { high: 85, med: 55, low: 20, critical: 5 }[b.status] ?? 50;
+    meter.firstChild.style.width = Math.max(2, level) + '%'; meter.className = 'meter batt' + (b.low ? ' low' : '') + (b.charging ? ' charging' : '');
+    rows.textContent = [`Stick says: ${b.status || 'unknown'}`, b.voltage && `${(b.voltage / 1000).toFixed(2)} V`, b.low && !b.charging ? 'Plug it in soon: the stick switches off when the battery is critical' : ''].filter(Boolean).join(' \u00B7 ');
+  };
+  const tickWhen = () => { when.textContent = last ? `Updated ${Math.round((Date.now() - last) / 1000)} s ago` : ''; };
+  if (st) show(parseBattery(st.raw));
+  const stop = watchBattery((b, e) => { if (my !== gen || !card.isConnected) { stop(); clearInterval(clock); return; } show(b, e); tickWhen(); }, { every: 10000 });
+  const clock = setInterval(() => { if (my !== gen || !card.isConnected) { clearInterval(clock); return; } tickWhen(); }, 1000);
+  return card;
 }
 
 function diagCard() {

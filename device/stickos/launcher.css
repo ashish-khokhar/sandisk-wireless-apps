@@ -6,6 +6,12 @@ body { background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, -appl
 #bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--card); }
 #bar h1 { font-size: 1.05rem; margin: 0; flex: 1; font-weight: 650; }
 #space { color: var(--muted); font-size: .8rem; }
+#batt { font-size: .8rem; color: var(--muted); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+#batt i { position: relative; display: inline-block; width: 18px; height: 9px; border: 1.5px solid currentColor; border-radius: 2px; }
+#batt i::after { content: ''; position: absolute; right: -4px; top: 2px; width: 2px; height: 4px; background: currentColor; border-radius: 0 1px 1px 0; }
+#batt i b { position: absolute; left: 1px; top: 1px; bottom: 1px; background: currentColor; border-radius: 1px; }
+#batt.low { color: var(--danger); font-weight: 600; }
+#batt.power { color: var(--accent); }
 button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
 #updBtn { font-size: 1.1rem; padding: 4px 10px; }

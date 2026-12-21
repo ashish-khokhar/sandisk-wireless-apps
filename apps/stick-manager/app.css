@@ -41,3 +41,8 @@ dialog::backdrop{background:#0007}dialog input{width:100%}.btns{display:flex;gap
 .vnav{position:absolute;top:50%;background:#0006;color:#fff;border:0;font-size:1.6rem;padding:14px 10px}#vprev{left:0}#vnext{right:0}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;background:#222;color:#fff;padding:9px 14px;border-radius:10px;z-index:20;max-width:90vw}
 .drop{outline:3px dashed var(--acc);outline-offset:-6px}
+
+#batt{font-size:.85rem;opacity:.8;white-space:nowrap}#batt.low{color:#b3261e;font-weight:600}#batt.power{color:var(--acc)}
+.battbig{font-size:1.35rem;font-weight:650;margin:2px 0 8px}.battbig.low{color:#b3261e}.battbig.power{color:var(--acc)}
+.meter.batt.low i{background:#b3261e}.meter.batt.charging i{animation:battpulse 1.6s ease-in-out infinite}
+@keyframes battpulse{50%{opacity:.55}}.small{font-size:.8rem}

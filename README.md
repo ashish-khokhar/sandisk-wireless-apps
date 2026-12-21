@@ -72,6 +72,8 @@ install on your phone. Open it from the launcher.
 - **Home Wi-Fi**: scan for your router, save it with its password and connect. The stick then also joins your home
   network, so everyone at home can use it without switching Wi-Fi. It keeps its own Wi-Fi as well, so you can always
   get back in. The Device tab shows the stick's address on your home network once it's connected.
+- **Battery**: level, an estimated percentage and charging, refreshed every few seconds. The launcher's top bar shows
+  it too, around every app.
 - **Web login**: a user name and password the stick asks for when it's opened through your home network (it never asks
   on its own Wi-Fi, so you can't lock yourself out). Turn it on, change it or turn it off in the Device tab. The phone
   app remembers it and logs in for you.

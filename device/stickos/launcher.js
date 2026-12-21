@@ -1,6 +1,7 @@
 import { StickFS, join } from '/myconnect/stickos/sdk/stick.js';
 import { installPackage, uninstallApp, loadRegistry, migrateLegacy, verifyAndRepair, sha256Hex, cmpVer, APPS_DIR } from '/myconnect/stickos/sdk/installer.js';
 import { unzipSync } from '/myconnect/stickos/lib/fflate.js';
+import { watchBattery, batteryShort } from './sdk/battery.js';
 
 window.__stickosOk = true;
 const CORE_VERSION = typeof __CORE_VERSION__ === 'undefined' ? '0.0.0' : __CORE_VERSION__;
@@ -51,6 +52,19 @@ async function refresh() {
 function loadIcons(imgs) {
   return imgs.reduce((p, img) => p.then(() => new Promise((res) => { img.onload = img.onerror = () => res(); img.src = img.dataset.src; })), Promise.resolve());
 }
+
+// Battery in the top bar, refreshed every 15 seconds while the launcher is on screen (it stays on screen around apps too).
+function showBattery(b) {
+  const el = $('batt'); if (!el) return;
+  if (!b) { el.hidden = true; return; }
+  const level = b.charging || b.charged ? 100 : b.percent ?? { high: 85, med: 55, low: 20, critical: 5 }[b.status] ?? 50;
+  el.hidden = false; el.className = b.low ? 'low' : b.charging || b.charged ? 'power' : '';
+  el.textContent = '';
+  const icon = document.createElement('i'); const fill = document.createElement('b'); fill.style.width = `calc(${Math.max(4, level)}% - 2px)`; icon.append(fill);
+  el.append(icon, (b.charging ? '\u26A1 ' : '') + batteryShort(b));
+  el.title = `Stick battery: ${b.label}${b.percent != null ? `, about ${b.percent}%` : ''}${b.voltage ? ` (${(b.voltage / 1000).toFixed(2)} V)` : ''}`;
+}
+watchBattery((b) => showBattery(b), { every: 15000 });
 
 async function space() {
   try {
@@ -214,6 +228,7 @@ async function applyCore(zipBytes, say2) {
   const names = Object.keys(files).filter((n) => !n.endsWith('/'));
   if (!names.includes('stickos/launcher.html') || !names.includes('stickos/launcher.js')) throw new Error('that is not a StickOS update (no stickos/launcher.html inside)');
   const items = names.map((n) => ({ path: '/' + n, bytes: files[n] }));
+  say2('Checking the stick takes changes…'); await fs.checkWritable('/stickos');
   let i = 0;
   for (const it of items) { say2(`Updating StickOS: ${++i}/${items.length} ${it.path.split('/').pop()}`); await fs.writeAtomic(it.path, it.bytes); }
   say2('Checking the files…'); await verifyAndRepair(fs, items);

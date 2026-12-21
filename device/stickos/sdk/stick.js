@@ -253,8 +253,24 @@ export class StickFS {
     // There is a short moment with no file if the Wi-Fi drops between the two steps, so callers keep a .bak.
     // Pass { safe: true } for the temp-file-and-rename behaviour instead.
     if (!(opts && opts.safe)) {
-      await this.remove(path).catch((e) => { if (e.status !== 404) throw e; });
-      return this.write(path, data, opts);
+      // First prove the stick takes the new bytes, under a temporary name: if it refuses (it has answered 403 to
+      // writes over the home network), nothing has been touched. Then swap, keeping the old bytes in hand so a
+      // failure in the middle puts the old file back instead of leaving nothing.
+      const tmp = `${path}.new-${Math.random().toString(36).slice(2, 8)}`;
+      await this.write(tmp, data, opts);
+      let old = null;
+      try { old = await this.readBytes(path); } catch (e) { if (e.status !== 404) { await this.remove(tmp).catch(() => {}); throw e; } }
+      if (old) await this.remove(path).catch((e) => { if (e.status !== 404) throw e; });
+      try { await this.write(path, data, opts); }
+      catch (e) {
+        let back = false;
+        if (old) { try { await this.write(path, old, opts); back = true; } catch { /* reported below */ } }
+        if (back || !old) await this.remove(tmp).catch(() => {});
+        e.message += back ? ' (the previous copy was put back)' : old ? ` (the new copy is saved as ${basename(tmp)})` : '';
+        throw e;
+      }
+      await this.remove(tmp).catch(() => {});
+      return;
     }
     const tmp = `${path}.tmp${Math.random().toString(36).slice(2, 8)}`;
     await this.write(tmp, data, opts);
@@ -265,6 +281,22 @@ export class StickFS {
       catch (e2) { await this.remove(tmp).catch(() => {}); throw e2; }
     }
   }
+  /**
+   * Before changing many files (an update, an install): check that the stick takes a write and a delete here at all,
+   * so a refusal stops us before anything was touched. Throws a StickError with a plain explanation.
+   */
+  async checkWritable(dir = '/stickos') {
+    const p = join(dir, `write-check-${Math.random().toString(36).slice(2, 8)}.txt`);
+    const explain = (e, what) => {
+      const why = e.status === 401 ? 'it wants its web login, and this browser didn\u2019t give it'
+        : e.status === 403 ? 'it answered 403 Forbidden'
+        : e.status ? `it answered ${e.status}` : e.message;
+      return new StickError(`The stick refused to ${what} (${why}), so nothing was changed. Try again from the stick\u2019s own Wi-Fi.`, e.status, e.method, p);
+    };
+    try { await this.write(p, 'ok', { type: 'text/plain' }); } catch (e) { throw explain(e, 'save a file'); }
+    try { await this.remove(p); } catch (e) { throw explain(e, 'delete a file'); }
+  }
+
   async writeJSONAtomic(path, obj, opts) { return this.writeAtomic(path, JSON.stringify(obj, null, 1), { type: 'application/json', ...opts }); }
 
   /** A StickFS-like view limited to one folder. Apps get this and can't path-escape (normPath rejects ..). */

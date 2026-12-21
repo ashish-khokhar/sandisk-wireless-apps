@@ -1,9 +1,11 @@
 // Stick Manager's pure helpers: EXIF thumbnail extraction and ID3 tags. (The UI is exercised in a real browser, see README.)
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 globalThis.DOMParser ??= class {};
 import { exifThumb } from '../apps/stick-manager/exif.js';
 import { parseID3 } from '../apps/stick-manager/id3.js';
+import { parseBattery, percentFromVoltage, batteryShort } from '../device/stickos/sdk/battery.js';
 import { formEncode, wpaKey, wpaCheck, authHash, validWpaPassphrase } from '../apps/stick-manager/settings.js';
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
@@ -37,4 +39,12 @@ ok(Buffer.from(wpaKey('password', 'IEEE')).toString('hex') === 'f42c6fc52df0ebef
 ok(wpaCheck('password', 'IEEE') === crypto.createHash('md5').update(Buffer.from('f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e', 'hex')).digest('hex'), 'wpapsk check value = MD5 of the key');
 ok(authHash('secret', 'Stick') === crypto.createHash('md5').update('owner:Stick:secret').digest('hex'), 'web login hash');
 ok(validWpaPassphrase('12345678') && !validWpaPassphrase('1234567') && !validWpaPassphrase('x'.repeat(64)) && !validWpaPassphrase('pässword'), 'WPA passphrase rules');
+// battery (one copy in the core SDK, one in Stick Manager: they must stay the same)
+ok(fs.readFileSync('apps/stick-manager/battery.js', 'utf8') === fs.readFileSync('device/stickos/sdk/battery.js', 'utf8'), 'battery.js copies are identical');
+const b1 = parseBattery('<settings><battery status="med" voltage="3861"/></settings>');
+ok(b1.label === 'Medium' && b1.percent === 62 && !b1.charging && !b1.low, 'battery: medium, about 62% at 3.86 V');
+const b2 = parseBattery('<battery status="charging" voltage="4865"/>');
+ok(b2.charging && b2.percent === null && batteryShort(b2) === 'Charging', 'battery: charging, no percentage from the charger voltage');
+ok(parseBattery('<battery status="critical" voltage="3390"/>').low && percentFromVoltage(3390) === 0 && percentFromVoltage(4300) === 100, 'battery: critical is low, voltage clamps');
+ok(parseBattery('<settings/>') === null, 'battery: none reported -> null');
 console.log(`stick manager helpers: ${n} checks passed`);

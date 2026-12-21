@@ -1,6 +1,6 @@
 {
   "name": "stickos",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Web apps that live on a SanDisk Connect Wireless Stick",
   "type": "module",
   "scripts": {
