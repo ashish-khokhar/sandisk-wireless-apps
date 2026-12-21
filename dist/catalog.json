@@ -4,7 +4,7 @@
   "version": "1.5.0",
   "file": "stickos-core-1.5.0.zip",
   "size": 59507,
-  "sha256": "2d6a41d69b5f2f8a64ad454e180bd5105c0559bf939f01eff442ddf53d9d9f04"
+  "sha256": "dcd6143e50ece2cf314817214b78ce19d41fb57a06b7680041717ee0270a5c8d"
  },
  "apps": [
   {
@@ -17,7 +17,7 @@
    ],
    "file": "notes-1.0.0.stickapp",
    "size": 5684,
-   "sha256": "3e664996d819b44aa25190a607217525eb114c8c1dfa965d7526ed71bc646d0a"
+   "sha256": "e8e25a34b22cb90ee75ac3cbd00c93fb12b439e88719ee08ad98a75a35077a40"
   },
   {
    "id": "stick-manager",
@@ -32,7 +32,7 @@
    ],
    "file": "stick-manager-1.6.0.stickapp",
    "size": 31447,
-   "sha256": "ffa407f1696d62accab85bc8fe8d1d33a015f9114b239cc615ded9fa3c06e95e"
+   "sha256": "de9ac2c39719368dfbc4c4f8c7353b2a9a4be91c55ab2b388bc24818039f5e71"
   },
   {
    "id": "vault",
@@ -44,7 +44,7 @@
    ],
    "file": "vault-1.0.1.stickapp",
    "size": 63778,
-   "sha256": "dd5e1b043fe55af84e1ffed6350dacc0e671e5df1f7412cf267cd169c8f69c48"
+   "sha256": "dcfc756005342e37c727d5a7c094e6c311cc167806cd5fcbe4be2b7c3f0a228e"
   }
  ]
 }
