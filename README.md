@@ -5,8 +5,9 @@ will happily serve any HTML file you put on it, and its file API (a WebDAV-ish t
 read and write files too. So: web apps that live on the stick, open from any phone or laptop on its Wi-Fi, and keep
 their data as plain files on the SD card. No firmware changes.
 
-This repo has the small framework that makes that practical (launcher, installer, SDK), an app catalog you can host on
-GitHub Pages, and two apps: **Notes** and **Vault**, a KeePass-compatible password manager.
+This repo has the small framework that makes that practical (launcher, installer, SDK), an app catalog (a JSON file in this
+repo), and three apps: **Drive** (a replacement for the discontinued SanDisk Connect Drive app), **Vault**, a
+KeePass-compatible password manager, and **Notes**.
 
 Everything ends up under one folder on the stick:
 
@@ -45,6 +46,27 @@ file. Vault loads in two requests instead of about fifteen.
 
 If you installed an early version that put `apps/` and `appdata/` at the drive root, open
 `launcher.html?migrate` once to move them into `/stickos`.
+
+## Drive
+
+SanDisk dropped the Connect Drive app, so this stands in for it. It runs from the stick, so there is nothing to
+install on your phone. Open it from the launcher.
+
+- **Files**: browse, upload (also drag and drop), new folder, rename, move, delete, download, edit text files.
+- **Photos / Videos**: a grid by month with thumbnails, a full-screen viewer with swipe and a slideshow. Phone JPEGs are
+  thumbnailed from the small preview inside the file, so a big library doesn't mean downloading every photo.
+- **Music**: a player with queue, shuffle, cover art and tags (ID3). It keeps playing while you browse.
+- **Backup**: copy photos and videos from your phone to the stick (already-copied ones are skipped), and keep contact
+  files (`.vcf`). A web page can't run in the background, so it's a button you press, not an automatic backup.
+- **Device**: free space, firmware, battery and the other things the stick reports, and the safe settings (Wi-Fi name,
+  power-save timeout, channel). Password and pass-through setup stay with the stock web UI, because a typo there can
+  lock you out.
+
+The stick has no media index, so the first visit to Photos, Videos or Music walks the folders once (slow on a big
+card) and remembers the result. Press Rescan after adding files.
+
+How it was built: I read the old Android app (`com.sandisk.connect` 2.1.1) to see which requests it makes: the WebDAV
+verbs for files, and `/settings.xml` for the device settings. No code from it is used. `docs/API.md` has what I found.
 
 ## Vault
 

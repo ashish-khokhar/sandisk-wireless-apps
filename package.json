@@ -4,7 +4,7 @@
   "description": "Web apps that live on a SanDisk Connect Wireless Stick",
   "type": "module",
   "scripts": {
-    "test": "node test/run.mjs && node test/vault.test.mjs",
+    "test": "node test/run.mjs && node test/vault.test.mjs && node test/drive.test.mjs",
     "build:vault": "node tools/build-vault.mjs",
     "mock": "node tools/mock-stick.mjs",
     "catalog": "node tools/build-catalog.mjs dist"

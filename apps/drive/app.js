@@ -1,0 +1,387 @@
+// Drive: a stand-in for the SanDisk Connect Drive app (discontinued). Runs from the stick itself, in any browser.
+// Files, photos, videos, music, phone backup and device status. Storage is the stick's own WebDAV-style API.
+import { join, dirname, basename, mimeFor } from '/myconnect/stickos/sdk/stick.js';
+import { $, h, fmtSize, fmtDate, fmtTime, kindOf, ICON, toast, sleep, sortBy } from './util.js';
+import { thumbFor, lazy } from './thumbs.js';
+import { fs, scan, cached } from './library.js';
+import { readTags } from './id3.js';
+import { readSettings, readSpace, postSettings } from './settings.js';
+
+const view = $('view');
+const TABS = [['files', 'Files'], ['photos', 'Photos'], ['videos', 'Videos'], ['music', 'Music'], ['backup', 'Backup'], ['device', 'Device']];
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('drive.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('drive.' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } } };
+const S = { tab: 'files', cwd: '/', sel: new Set(), selecting: false, sort: store.get('sort', 'name'), dir: store.get('dir', 1), filter: '', hidden: false };
+let gen = 0; // bumped on every navigation so late async results from the old view are ignored
+
+// ---------------------------------------------------------------- small dialogs
+function askText(msg, value = '', ok = 'OK') {
+  const d = $('ask'); $('askMsg').textContent = msg; const i = $('askInput'); i.value = value; i.hidden = false; $('askOk').textContent = ok;
+  d.returnValue = ''; d.showModal(); i.focus(); i.select();
+  return new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok' ? i.value.trim() : null), { once: true }));
+}
+function confirmBox(msg, ok = 'OK') {
+  const d = $('ask'); $('askMsg').textContent = msg; $('askInput').hidden = true; $('askOk').textContent = ok; d.returnValue = ''; d.showModal();
+  return new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+}
+function pickFolder(start = '/') {
+  const d = $('picker'); let cur = start;
+  const draw = async () => {
+    const path = $('pickPath'); path.textContent = cur;
+    const list = $('pickList'); list.textContent = 'Loading…';
+    let es = []; try { es = (await fs.list(cur)).filter((e) => e.type === 'dir' && !(cur === '/' && e.name === 'stickos')).sort(sortBy('name')); } catch (e) { toast(e.message); }
+    list.textContent = '';
+    if (cur !== '/') list.append(h('div', { class: 'row', onclick: () => { cur = dirname(cur); draw(); } }, h('span', { class: 'ic' }, '↰'), h('span', { class: 'nm' }, h('b', {}, '..'))));
+    for (const e of es) list.append(h('div', { class: 'row', onclick: () => { cur = e.path; draw(); } }, h('span', { class: 'ic' }, ICON.dir), h('span', { class: 'nm' }, h('b', {}, e.name))));
+    if (!es.length) list.append(h('p', { class: 'muted' }, 'No sub-folders here.'));
+  };
+  d.showModal(); draw();
+  return new Promise((res) => {
+    const done = (v) => { d.close(); res(v); };
+    $('pickOk').onclick = () => done(cur); $('pickCancel').onclick = () => done(null);
+  });
+}
+
+// ---------------------------------------------------------------- uploads (XHR so we get progress; one request at a time)
+async function putFile(path, file, onProgress) {
+  await fs.mkdirp(dirname(path));
+  const release = await fs._slot();
+  try {
+    await new Promise((res, rej) => {
+      const x = new XMLHttpRequest(); x.open('PUT', fs.url(path));
+      x.setRequestHeader('Content-Type', file.type || mimeFor(file.name));
+      x.upload.onprogress = (e) => onProgress?.(e.loaded, e.total);
+      x.onload = () => (x.status < 300 ? res() : rej(new Error(`upload of ${basename(path)} failed (${x.status})`)));
+      x.onerror = () => rej(new Error(`upload of ${basename(path)} failed (network)`));
+      x.send(file);
+    });
+  } finally { release(); }
+}
+function progressBox(title) {
+  const bar = h('progress', { max: 1, value: 0 }), label = h('div', { class: 'muted' }, title);
+  const cancel = h('button', {}, 'Cancel'); const box = h('div', { class: 'card' }, label, bar, cancel);
+  const st = { cancelled: false, box, set: (t, v) => { label.textContent = t; if (v != null) bar.value = v; } };
+  cancel.onclick = () => { st.cancelled = true; cancel.disabled = true; };
+  return st;
+}
+async function uploadFiles(files, destDir, { renameTo } = {}) {
+  files = [...files]; if (!files.length) return;
+  const pb = progressBox('Starting…'); view.prepend(pb.box);
+  let done = 0, skipped = 0, failed = 0; let existing = new Map();
+  try { existing = new Map((await fs.list(destDir)).map((e) => [e.name, e])); } catch { /* new folder */ }
+  const clash = files.filter((f) => existing.has(renameTo?.(f) || f.name));
+  let replace = true;
+  if (clash.length) replace = await confirmBox(`${clash.length} file(s) already exist in ${destDir}. Replace them?`, 'Replace');
+  for (const f of files) {
+    if (pb.cancelled) break;
+    const name = renameTo?.(f) || f.name;
+    if (!replace && existing.has(name)) { skipped++; continue; }
+    try {
+      if (replace && existing.has(name)) await fs.remove(join(destDir, name)); // the stick won't overwrite a PUT reliably
+      await putFile(join(destDir, name), f, (l, t) => pb.set(`${name}  (${done + 1}/${files.length})  ${fmtSize(l)} of ${fmtSize(t)}`, t ? l / t : 0));
+      done++;
+    } catch (e) { failed++; toast(e.message, 6000); }
+  }
+  pb.box.remove();
+  toast(`Uploaded ${done}${skipped ? `, skipped ${skipped}` : ''}${failed ? `, ${failed} failed` : ''}${pb.cancelled ? ' (cancelled)' : ''}`);
+  return { done, skipped, failed };
+}
+
+// ---------------------------------------------------------------- viewer (images, video, audio, text, pdf)
+let VW = { list: [], i: 0, timer: null };
+function showViewer(list, i) {
+  VW = { list, i, timer: null }; $('viewer').showModal(); drawViewer();
+}
+function drawViewer() {
+  const e = VW.list[VW.i]; if (!e) return;
+  const body = $('vbody'); body.textContent = ''; $('vtitle').textContent = `${e.name}  ·  ${VW.i + 1}/${VW.list.length}`;
+  const kind = kindOf(e.name); const url = e.url || fs.url(e.path); const tools = $('vtools'); tools.textContent = '';
+  tools.append(h('a', { href: url, download: e.name }, h('button', {}, 'Download')));
+  if (kind === 'image') {
+    body.append(h('img', { src: url, alt: e.name }));
+    const sl = h('button', {}, VW.timer ? 'Stop' : 'Slideshow');
+    sl.onclick = () => { if (VW.timer) { clearInterval(VW.timer); VW.timer = null; } else VW.timer = setInterval(() => step(1), 4000); drawViewer(); };
+    tools.prepend(sl);
+  } else if (kind === 'video') body.append(h('video', { src: url, controls: true, autoplay: true, playsInline: true }));
+  else if (kind === 'audio') body.append(h('audio', { src: url, controls: true, autoplay: true }));
+  else if (kind === 'pdf') body.append(h('iframe', { src: url }));
+  else if (kind === 'text' && e.size < 1e6) {
+    const ta = h('textarea', { spellcheck: false }); body.append(ta); ta.value = 'Loading…'; ta.disabled = true;
+    fs.readText(e.path).then((t) => { ta.value = t; ta.disabled = false; }).catch((err) => { ta.value = err.message; });
+    const save = h('button', {}, 'Save'); save.onclick = async () => { try { await fs.writeAtomic(e.path, ta.value, { type: mimeFor(e.name) }); toast('Saved'); } catch (err) { toast(err.message, 6000); } };
+    tools.prepend(save);
+  } else body.append(h('p', {}, `${fmtSize(e.size)} — no preview for this file type. Use Download.`));
+  $('vprev').hidden = $('vnext').hidden = VW.list.length < 2;
+}
+function step(d) { VW.i = (VW.i + d + VW.list.length) % VW.list.length; drawViewer(); }
+function closeViewer() { clearInterval(VW.timer); $('vbody').textContent = ''; $('viewer').close(); }
+$('vclose').onclick = closeViewer; $('vprev').onclick = () => step(-1); $('vnext').onclick = () => step(1);
+$('viewer').addEventListener('cancel', () => { clearInterval(VW.timer); $('vbody').textContent = ''; });
+document.addEventListener('keydown', (e) => { if ($('viewer').open && !/TEXTAREA|INPUT/.test(e.target.tagName)) { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); } });
+{ let x0 = null; const v = $('viewer');
+  v.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  v.addEventListener('touchend', (e) => { if (x0 == null || e.target.closest('video,audio,textarea')) return; const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 70) step(dx < 0 ? 1 : -1); x0 = null; }, { passive: true }); }
+
+// ---------------------------------------------------------------- Files
+function crumbs(path, go) {
+  const parts = path.split('/').filter(Boolean), out = [h('a', { onclick: () => go('/') }, 'Card')]; let acc = '';
+  for (const p of parts) { acc += '/' + p; const to = acc; out.push(h('span', {}, '›'), h('a', { onclick: () => go(to) }, p)); }
+  return h('div', { class: 'crumbs' }, out);
+}
+async function filesView() {
+  const my = ++gen; view.textContent = ''; 
+  const go = (p) => { S.cwd = p; S.sel.clear(); S.selecting = false; S.filter = ''; filesView(); };
+  let entries;
+  try { entries = await fs.list(S.cwd); } catch (e) { view.append(h('p', {}, 'Could not open this folder: ' + e.message), h('button', { onclick: () => go('/') }, 'Back to the top')); return; }
+  if (my !== gen) return;
+  if (S.cwd === '/' && !S.hidden) entries = entries.filter((e) => e.name !== 'stickos');
+  const q = S.filter.toLowerCase();
+  const shown = entries.filter((e) => !q || e.name.toLowerCase().includes(q)).sort(sortBy(S.sort, S.dir));
+
+  const fileInput = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => { await uploadFiles(fileInput.files, S.cwd); filesView(); } });
+  const sortSel = h('select', { onchange: () => { S.sort = sortSel.value; store.set('sort', S.sort); filesView(); } }, [['name', 'Name'], ['date', 'Date'], ['size', 'Size']].map(([v, t]) => h('option', { value: v, selected: v === S.sort }, t)));
+  const filter = h('input', { class: 'grow', placeholder: 'Filter this folder', value: S.filter, oninput: () => { S.filter = filter.value; drawRows(); } });
+  view.append(crumbs(S.cwd, go), h('div', { class: 'bar' },
+    h('button', { class: 'primary', onclick: () => fileInput.click() }, 'Upload'), fileInput,
+    h('button', { onclick: async () => { const n = await askText('New folder name', '', 'Create'); if (!n) return; if (/[\\/:*?"<>|]/.test(n)) return toast('A folder name can’t contain \\ / : * ? " < > |'); try { await fs.mkdir(join(S.cwd, n)); filesView(); } catch (e) { toast(e.message, 6000); } } }, 'New folder'),
+    h('button', { onclick: () => { S.selecting = !S.selecting; S.sel.clear(); drawRows(); } }, 'Select'),
+    sortSel, h('button', { title: 'Reverse order', onclick: () => { S.dir *= -1; store.set('dir', S.dir); filesView(); } }, S.dir > 0 ? '↑' : '↓'), filter));
+  const list = h('div', { id: 'rows' }); const actions = h('div', { class: 'actions', hidden: true });
+  view.append(list, actions);
+  view.ondragover = (e) => { e.preventDefault(); view.classList.add('drop'); };
+  view.ondragleave = () => view.classList.remove('drop');
+  view.ondrop = async (e) => { e.preventDefault(); view.classList.remove('drop'); if (e.dataTransfer.files.length) { await uploadFiles(e.dataTransfer.files, S.cwd); filesView(); } };
+
+  function drawActions() {
+    actions.textContent = ''; actions.hidden = !S.selecting; if (!S.selecting) return;
+    const picked = shown.filter((e) => S.sel.has(e.path)); const n = picked.length;
+    actions.append(h('span', { class: 'muted' }, `${n} selected`),
+      h('button', { onclick: () => { picked.length === shown.length ? S.sel.clear() : shown.forEach((e) => S.sel.add(e.path)); drawRows(); } }, 'All'),
+      h('button', { disabled: !n || picked.some((e) => e.type === 'dir'), onclick: async () => { for (const e of picked) { const a = h('a', { href: e.url, download: e.name }); document.body.append(a); a.click(); a.remove(); await sleep(500); } } }, 'Download'),
+      h('button', { disabled: n !== 1, onclick: async () => { const e = picked[0]; const nn = await askText('Rename to', e.name, 'Rename'); if (!nn || nn === e.name) return; if (/[\\/:*?"<>|]/.test(nn)) return toast('That name has characters a card can’t store.'); try { await fs.move(e.path, join(S.cwd, nn)); S.sel.clear(); S.selecting = false; filesView(); } catch (er) { toast(er.message, 6000); } } }, 'Rename'),
+      h('button', { disabled: !n, onclick: async () => {
+        const dest = await pickFolder(S.cwd); if (dest == null || dest === S.cwd) return;
+        let moved = 0; for (const e of picked) { try { await fs.move(e.path, join(dest, e.name)); moved++; await sleep(150); } catch (er) { toast(`${e.name}: ${er.message}`, 6000); } }
+        toast(`Moved ${moved} item(s)`); S.sel.clear(); S.selecting = false; filesView(); } }, 'Move'),
+      h('button', { class: 'danger', disabled: !n, onclick: async () => {
+        const dirs = picked.filter((e) => e.type === 'dir').length;
+        const ok = await confirmBox(`Delete ${n} item(s)${dirs ? `, including ${dirs} folder(s) and everything in them` : ''}? This can't be undone.\n\nHeads-up: some sticks drop their Wi-Fi during big deletes. Folders are deleted slowly, one file at a time, to be gentle.`, 'Delete');
+        if (!ok) return;
+        let k = 0; for (const e of picked) { try { toast(`Deleting ${e.name}…`, 60000); e.type === 'dir' ? await fs.removeAll(e.path) : await fs.remove(e.path); k++; await sleep(300); } catch (er) { toast(`${e.name}: ${er.message}`, 6000); } }
+        toast(`Deleted ${k} item(s)`); S.sel.clear(); S.selecting = false; filesView(); } }, 'Delete'));
+  }
+  function drawRows() {
+    list.textContent = '';
+    const q2 = S.filter.toLowerCase();
+    const rows = entries.filter((e) => !q2 || e.name.toLowerCase().includes(q2)).sort(sortBy(S.sort, S.dir));
+    shown.length = 0; shown.push(...rows);
+    if (!rows.length) list.append(h('p', { class: 'muted' }, entries.length ? 'Nothing matches.' : 'This folder is empty. Upload something or drop files here.'));
+    const media = rows.filter((e) => e.type === 'file' && ['image', 'video', 'audio', 'text', 'pdf'].includes(kindOf(e.name)));
+    for (const e of rows) {
+      const kind = e.type === 'dir' ? 'dir' : kindOf(e.name); const ic = h('span', { class: 'ic' }, ICON[kind]);
+      if (kind === 'image' || kind === 'video') lazy(ic, async () => { const u = await thumbFor({ ...e, mtime: e.mtime }, kind); if (u) { ic.textContent = ''; ic.append(h('img', { src: u, alt: '' })); } });
+      const row = h('div', { class: 'row' + (S.sel.has(e.path) ? ' sel' : '') },
+        S.selecting && h('input', { type: 'checkbox', checked: S.sel.has(e.path), onclick: (ev) => ev.stopPropagation(), onchange: (ev) => { ev.target.checked ? S.sel.add(e.path) : S.sel.delete(e.path); row.classList.toggle('sel', ev.target.checked); drawActions(); } }),
+        ic, h('span', { class: 'nm' }, h('b', {}, e.name), h('small', {}, [e.type === 'dir' ? 'Folder' : fmtSize(e.size), fmtDate(e.mtime)].filter(Boolean).join(' · '))));
+      row.onclick = () => {
+        if (S.selecting) { row.querySelector('input').click(); return; }
+        if (e.type === 'dir') return go(e.path);
+        const k = media.indexOf(e); if (k >= 0) showViewer(media, k); else showViewer([e], 0);
+      };
+      list.append(row);
+    }
+    drawActions();
+  }
+  drawRows();
+}
+
+// ---------------------------------------------------------------- media library (photos, videos, music)
+const LIB = { items: null, at: 0, scanning: null, progress: '' };
+async function ensureLibrary(onTick) {
+  if (!LIB.items) { const c = await cached(); if (c) { LIB.items = c.items; LIB.at = c.at; } }
+  return LIB;
+}
+function startScan(onTick) {
+  if (LIB.scanning) return LIB.scanning;
+  const ctl = new AbortController(); LIB.abort = ctl;
+  LIB.scanning = scan({ signal: ctl.signal, onProgress: (f, n, left) => { LIB.progress = `Scanning… ${f} folders looked at, ${n} media files found, ${left} folders to go`; onTick?.(); } })
+    .then((items) => { if (!ctl.signal.aborted) { LIB.items = items; LIB.at = Date.now(); } }).catch((e) => toast('Scan failed: ' + e.message, 6000))
+    .finally(() => { LIB.scanning = null; LIB.progress = ''; onTick?.(); });
+  return LIB.scanning;
+}
+function libHeader(label, redraw, kind) {
+  const status = h('span', { class: 'muted grow' });
+  const upd = () => { status.textContent = LIB.scanning ? LIB.progress || 'Scanning…' : LIB.items ? `${LIB.items.filter((x) => x.kind === kind).length} ${label} · scanned ${new Date(LIB.at).toLocaleString()}` : ''; };
+  upd();
+  const btn = h('button', { onclick: () => {
+    if (LIB.scanning) { LIB.abort.abort(); return; }
+    startScan(() => { upd(); if (!LIB.scanning) redraw(); }); upd(); btn.textContent = 'Stop'; } }, LIB.scanning ? 'Stop' : 'Rescan');
+  return { el: h('div', { class: 'bar' }, status, btn), upd };
+}
+async function mediaView(kind) {
+  const my = ++gen; view.textContent = '';
+  await ensureLibrary();
+  const redraw = () => { if (my === gen) mediaView(kind); };
+  const { el } = libHeader(kind === 'image' ? 'photos' : 'videos', redraw, kind); view.append(el);
+  if (!LIB.items && !LIB.scanning) { startScan(redraw); view.append(h('p', { class: 'muted' }, 'First visit: looking through the card for media. This can take a while on a big card; results show up when it finishes.')); return; }
+  if (LIB.scanning) { startScan(); LIB.scanning.then(redraw); }
+  const items = (LIB.items || []).filter((x) => x.kind === kind).sort((a, b) => b.mtime - a.mtime);
+  if (!items.length) { view.append(h('p', { class: 'muted' }, LIB.scanning ? 'Still scanning…' : 'Nothing found.')); return; }
+  const gridBox = h('div'); view.append(gridBox);
+  let shownN = 0, lastMonth = '', grid; const CH = 150;
+  const sentinel = h('div', { style: 'height:40px' });
+  const more = () => {
+    for (const e of items.slice(shownN, shownN + CH)) {
+      const m = new Date(e.mtime).toLocaleDateString(undefined, { year: 'numeric', month: 'long' });
+      if (m !== lastMonth || !grid) { lastMonth = m; gridBox.append(h('h3', { class: 'month' }, m)); grid = h('div', { class: 'grid' }); gridBox.append(grid); }
+      const tile = h('div', { class: 'tile', title: e.name }, h('span', { class: 'ph' }, ICON[kind]), kind === 'video' && h('span', { class: 'badge' }, '▶'));
+      lazy(tile, async () => { const u = await thumbFor(e, kind); if (u) { tile.querySelector('.ph')?.remove(); tile.prepend(h('img', { src: u, alt: '' })); } });
+      const idx = shownN + (grid.children.length); tile.onclick = () => showViewer(items, items.indexOf(e)); void idx;
+      grid.append(tile);
+    }
+    shownN += CH; if (shownN >= items.length) { sentinel.remove(); obs?.disconnect(); }
+  };
+  const obs = 'IntersectionObserver' in window ? new IntersectionObserver((en) => { if (en[0].isIntersecting) more(); }, { rootMargin: '600px' }) : null;
+  more(); view.append(sentinel); obs ? obs.observe(sentinel) : (shownN < items.length && more());
+}
+
+// ---------------------------------------------------------------- music + player
+const PL = { q: [], i: -1, shuffle: false, audio: new Audio() };
+PL.audio.preload = 'metadata';
+PL.audio.onended = () => next(1);
+PL.audio.ontimeupdate = () => { const r = $('seek'); if (r && !r._drag) { r.max = PL.audio.duration || 0; r.value = PL.audio.currentTime; $('tm').textContent = `${fmtTime(PL.audio.currentTime)} / ${fmtTime(PL.audio.duration)}`; } };
+PL.audio.onplay = PL.audio.onpause = () => { const b = $('pp'); if (b) b.textContent = PL.audio.paused ? '▶' : '⏸'; };
+function next(d) {
+  if (!PL.q.length) return;
+  PL.i = PL.shuffle && d > 0 ? Math.floor(Math.random() * PL.q.length) : (PL.i + d + PL.q.length) % PL.q.length;
+  playCurrent();
+}
+async function playCurrent() {
+  const e = PL.q[PL.i]; const a = PL.audio; a.src = e.url || fs.url(e.path); a.play().catch(() => {});
+  const p = $('player'); p.hidden = false; p.textContent = '';
+  const cover = h('img', { alt: '', hidden: true }), title = h('b', {}, e.name.replace(/\.[^.]+$/, '')), sub = h('small', { class: 'muted' }, dirname(e.path));
+  const seek = h('input', { type: 'range', id: 'seek', min: 0, max: 0, value: 0, step: 'any' });
+  seek.oninput = () => { seek._drag = true; }; seek.onchange = () => { a.currentTime = +seek.value; seek._drag = false; };
+  p.append(cover, h('div', { class: 'meta' }, title, sub, seek, h('small', { id: 'tm', class: 'muted' }, '0:00')),
+    h('button', { onclick: () => next(-1) }, '⏮'), h('button', { id: 'pp', onclick: () => (a.paused ? a.play() : a.pause()) }, '⏸'), h('button', { onclick: () => next(1) }, '⏭'),
+    h('button', { title: 'Shuffle', onclick: (ev) => { PL.shuffle = !PL.shuffle; ev.target.style.background = PL.shuffle ? 'var(--card)' : ''; } }, '🔀'), h('button', { title: 'Close player', onclick: () => { a.pause(); p.hidden = true; } }, '✕'));
+  const t = await readTags(a.src); if (PL.q[PL.i] !== e) return;
+  if (t.title) title.textContent = t.title; sub.textContent = [t.artist, t.album].filter(Boolean).join(' — ') || dirname(e.path);
+  let art; if (t.cover) { art = URL.createObjectURL(t.cover); cover.src = art; cover.hidden = false; }
+  if ('mediaSession' in navigator && window.MediaMetadata) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: t.title || e.name, artist: t.artist || '', album: t.album || '', artwork: art ? [{ src: art }] : [] });
+    navigator.mediaSession.setActionHandler('previoustrack', () => next(-1)); navigator.mediaSession.setActionHandler('nexttrack', () => next(1));
+  }
+}
+async function musicView() {
+  const my = ++gen; view.textContent = ''; await ensureLibrary();
+  const redraw = () => { if (my === gen) musicView(); };
+  view.append(libHeader('songs', redraw, 'audio').el);
+  if (!LIB.items && !LIB.scanning) { startScan(redraw); view.append(h('p', { class: 'muted' }, 'Looking for music on the card…')); return; }
+  if (LIB.scanning) { startScan(); LIB.scanning.then(redraw); }
+  const songs = (LIB.items || []).filter((x) => x.kind === 'audio').sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+  if (!songs.length) { view.append(h('p', { class: 'muted' }, LIB.scanning ? 'Still scanning…' : 'No music found.')); return; }
+  const list = h('div'); let filter = '';
+  const draw = () => {
+    list.textContent = ''; const q = filter.toLowerCase(); const rows = songs.filter((s) => !q || s.path.toLowerCase().includes(q)); let dir = '';
+    for (const s of rows.slice(0, 1500)) {
+      const d = dirname(s.path); if (d !== dir) { dir = d; list.append(h('h3', { class: 'month' }, d === '/' ? 'Card' : d.slice(1))); }
+      list.append(h('div', { class: 'row', onclick: () => { PL.q = rows; PL.i = rows.indexOf(s); playCurrent(); } }, h('span', { class: 'ic' }, '🎵'), h('span', { class: 'nm' }, h('b', {}, s.name.replace(/\.[^.]+$/, '')), h('small', {}, fmtSize(s.size)))));
+    }
+    if (rows.length > 1500) list.append(h('p', { class: 'muted' }, `Showing the first 1500 of ${rows.length}. Use the filter.`));
+  };
+  const f = h('input', { class: 'grow', placeholder: 'Filter songs', oninput: () => { filter = f.value; draw(); } });
+  view.append(h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => { PL.q = songs; PL.shuffle = false; PL.i = 0; playCurrent(); } }, 'Play all'), h('button', { onclick: () => { PL.q = songs; PL.shuffle = true; next(1); } }, 'Shuffle'), f), list);
+  draw();
+}
+
+// ---------------------------------------------------------------- Backup (phone -> stick) and contacts
+const stamp = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+async function backupView() {
+  const my = ++gen; view.textContent = '';
+  const dest = h('input', { value: store.get('backupDir', '/Backup/Photos') }), byMonth = h('input', { type: 'checkbox', checked: store.get('byMonth', true) });
+  const pick = h('input', { type: 'file', multiple: true, accept: 'image/*,video/*', hidden: true });
+  const folder = h('input', { type: 'file', hidden: true, webkitdirectory: true, multiple: true });
+  const out = h('div'), seen = new Set(store.get('backed', []));
+  const run = async (files, keepPaths) => {
+    files = [...files].filter((f) => !seen.has(`${f.name}|${f.size}|${f.lastModified}`)); const base = dest.value.trim().replace(/\/+$/, '') || '/Backup';
+    store.set('backupDir', dest.value); store.set('byMonth', byMonth.checked);
+    if (!files.length) return toast('Everything you picked has already been backed up.');
+    // group by target folder so we only list each folder once
+    const groups = new Map();
+    for (const f of files) { const rel = keepPaths && f.webkitRelativePath ? dirname('/' + f.webkitRelativePath) : byMonth.checked ? '/' + stamp(new Date(f.lastModified)) : '/'; const d = join(base, rel); (groups.get(d) || groups.set(d, []).get(d)).push(f); }
+    const pb = progressBox('Backing up…'); out.prepend(pb.box); let done = 0, skipped = 0, failed = 0, n = 0;
+    for (const [d, fl] of groups) {
+      let have = new Map(); try { have = new Map((await fs.list(d)).map((e) => [e.name, e.size])); } catch { /* folder not there yet */ }
+      for (const f of fl) {
+        if (pb.cancelled) break; n++;
+        const key = `${f.name}|${f.size}|${f.lastModified}`;
+        if (have.get(f.name) === f.size) { skipped++; seen.add(key); continue; }
+        try { await putFile(join(d, f.name), f, (l, t) => pb.set(`${f.name}  (${n}/${files.length})  ${fmtSize(l)} of ${fmtSize(t)}`, t ? l / t : 0)); done++; seen.add(key); }
+        catch (e) { failed++; toast(e.message, 6000); }
+      }
+    }
+    store.set('backed', [...seen].slice(-20000)); pb.box.remove();
+    out.prepend(h('p', {}, `Backup finished: ${done} copied, ${skipped} already on the stick${failed ? `, ${failed} failed` : ''}${pb.cancelled ? ' (cancelled)' : ''}.`));
+  };
+  pick.onchange = () => run(pick.files, false); folder.onchange = () => run(folder.files, true);
+  const vcf = h('input', { type: 'file', accept: '.vcf,text/vcard,text/x-vcard', hidden: true });
+  const cList = h('div');
+  const drawContacts = async () => {
+    cList.textContent = ''; let es = []; try { es = (await fs.list('/Backup/Contacts')).filter((e) => e.type === 'file').sort(sortBy('date', -1)); } catch { /* none yet */ }
+    if (!es.length) cList.append(h('p', { class: 'muted' }, 'No contact backups yet.'));
+    for (const e of es) cList.append(h('div', { class: 'row' }, h('span', { class: 'ic' }, '👤'), h('span', { class: 'nm' }, h('b', {}, e.name), h('small', {}, fmtSize(e.size) + ' · ' + fmtDate(e.mtime))), h('a', { href: e.url, download: e.name }, h('button', {}, 'Restore'))));
+  };
+  vcf.onchange = async () => { const f = vcf.files[0]; if (!f) return; const d = new Date(); const name = `contacts-${d.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.vcf`; try { await putFile('/Backup/Contacts/' + name, f); toast('Contacts saved'); drawContacts(); } catch (e) { toast(e.message, 6000); } };
+  view.append(
+    h('div', { class: 'card' }, h('h2', {}, 'Back up photos and videos'),
+      h('p', { class: 'muted' }, 'Pick the photos and videos on this device. Ones already copied (same name and size) are skipped, so you can run it again any time. Browsers can’t run in the background, so this is a button you press, not an automatic backup.'),
+      h('p', {}, 'Save into ', dest), h('p', {}, h('label', {}, byMonth, ' Sort into a folder per month')),
+      h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pick.click() }, 'Choose photos & videos'), h('button', { onclick: () => folder.click() }, 'Back up a whole folder (computer)'), pick, folder), out),
+    h('div', { class: 'card' }, h('h2', {}, 'Contacts'),
+      h('p', { class: 'muted' }, 'Browsers can’t read your address book directly. Export your contacts as a .vcf file from your Contacts app, then save it here. Restore by downloading the file and opening it on a phone.'),
+      h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => vcf.click() }, 'Save a contacts file (.vcf)'), vcf), cList));
+  drawContacts();
+  if (my !== gen) return;
+}
+
+// ---------------------------------------------------------------- Device
+const LABELS = [['model', 'Model'], ['hostname', 'Host name'], ['ssid', 'Wi-Fi name'], ['version', 'Firmware'], ['serial', 'Serial'], ['channel', 'Wi-Fi channel'], ['timeout', 'Power-save timeout'], ['clients', 'Connected devices']];
+async function deviceView() {
+  const my = ++gen; view.textContent = 'Reading the stick…';
+  let st = null, space = null, err = '';
+  try { st = await readSettings(); } catch (e) { err = e.message; }
+  try { space = await readSpace(); } catch { /* optional */ }
+  if (my !== gen) return; view.textContent = '';
+  if (space) {
+    const used = space.total - space.free;
+    view.append(h('div', { class: 'card' }, h('h2', {}, 'Storage'), h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(1, Math.round((used / space.total) * 100))}%` })), h('p', {}, `${fmtSize(used)} used of ${fmtSize(space.total)} · ${fmtSize(space.free)} free`)));
+  }
+  if (!st) { view.append(h('div', { class: 'card' }, h('h2', {}, 'Settings'), h('p', {}, 'This stick didn’t give up its settings (' + err + '). Everything else in Drive still works.'))); return; }
+  const rows = LABELS.map(([k, t]) => [t, st.get(k)]).filter(([, v]) => v);
+  const bat = Object.entries(st.values).filter(([k]) => k.startsWith('battery/') || k === 'battery').map(([k, v]) => `${k.split('/').pop()}: ${v}`).join(' · ');
+  if (bat) rows.push(['Battery', bat]);
+  const card = Object.entries(st.values).filter(([k]) => k.startsWith('card/')).map(([k, v]) => `${k.slice(5)}: ${v}`).join(' · ');
+  if (card) rows.push(['Card', card]);
+  view.append(h('div', { class: 'card' }, h('h2', {}, 'This device'), h('table', { class: 'kv' }, rows.map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))));
+
+  const ssid = h('input', { value: st.get('ssid') }), tmo = h('input', { type: 'number', min: 0, value: st.get('timeout'), style: 'width:7em' }), ch = h('input', { type: 'number', min: 1, max: 13, value: st.get('channel'), style: 'width:7em' });
+  const apply = (fields, opts, what, warn) => async () => {
+    if (!(await confirmBox(`${what}\n\n${warn}`, 'Apply'))) return;
+    try { const r = await postSettings(fields, opts); toast('Stick answered: ' + r.replace(/<[^>]+>/g, ' ').trim().slice(0, 80)); } catch (e) { toast(e.message, 6000); }
+  };
+  view.append(h('div', { class: 'card' }, h('h2', {}, 'Change settings'),
+    h('p', { class: 'muted' }, 'These use the same requests as the original app. The stick restarts its Wi-Fi after some of them, so this page will lose connection for a moment. Password and home-network (pass-through) setup are left to the stock web UI on purpose: a typo there can lock you out.'),
+    h('p', {}, 'Wi-Fi name ', ssid, ' ', h('button', { onclick: apply({ ssid: ssid.value }, { restart: true }, `Rename the Wi-Fi to “${ssid.value}”?`, 'You will have to reconnect your phone to the new name.') }, 'Change')),
+    h('p', {}, 'Power-save timeout ', tmo, ' ', h('button', { onclick: apply({ timeout: tmo.value }, {}, `Set the power-save timeout to ${tmo.value}?`, 'The stick sleeps after this long without activity.') }, 'Change')),
+    h('p', {}, 'Wi-Fi channel ', ch, ' ', h('button', { onclick: apply({ channel: ch.value }, { restart: true }, `Switch to channel ${ch.value}?`, 'Wi-Fi will restart.') }, 'Change'))));
+  view.append(h('details', { class: 'card' }, h('summary', {}, 'Everything the stick reported'), h('table', { class: 'kv' }, Object.entries(st.values).map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))));
+}
+
+// ---------------------------------------------------------------- tabs
+function show(tab) {
+  S.tab = tab; store.set('tab', tab);
+  for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
+  ({ files: filesView, photos: () => mediaView('image'), videos: () => mediaView('video'), music: musicView, backup: backupView, device: deviceView })[tab]();
+}
+for (const [id, label] of TABS) $('tabs').append(h('button', { dataset: { tab: id }, onclick: () => show(id) }, label));
+show(location.hash.slice(1) && TABS.some(([t]) => t === location.hash.slice(1)) ? location.hash.slice(1) : store.get('tab', 'files'));

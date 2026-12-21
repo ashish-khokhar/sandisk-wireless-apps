@@ -22,6 +22,7 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
     return p === root || p.startsWith(root + path.sep) ? p : null;
   };
 
+  const m = { posted: [] };
   const server = http.createServer(async (req, res) => {
     const send = (code, body = '', headers = {}) => { res.writeHead(code, { Connection: 'close', ...headers }); res.end(body); };
     let u;
@@ -31,6 +32,11 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
     let viaCache = false;
     const cm = u.match(/^\/cache\/[0-9A-F]{64}(\/myconnect\/.*)$/);
     if (cm) { u = cm[1]; viaCache = true; }
+    if (u === '/settings.xml') {
+      // shaped after the fields the stock SanDisk app reads (SSID, firmware, battery, card...); the real layout isn't documented
+      if (req.method === 'POST') { let body = ''; req.on('data', (c) => (body += c)); return req.on('end', () => { m.posted.push(body); send(200, '<status>ok</status>', { 'Content-Type': 'text/xml' }); }); }
+      return send(200, `<?xml version="1.0"?><settings><ssid>MockStick</ssid><version>4.1.0</version><numericversion>4100</numericversion><serial>MOCK0001</serial><model>A03E</model><hostname>airstash</hostname><channel>6</channel><timeout>10</timeout><battery><voltage>3950</voltage></battery><card><format>exfat</format><mounted>true</mounted></card></settings>`, { 'Content-Type': 'text/xml' });
+    }
     if (!u.startsWith('/myconnect')) return send(404, 'Not found');
     if (noDirect && req.method === 'GET' && !viaCache && !u.endsWith('/')) return send(404, 'Not found');
     const rel = u.slice('/myconnect'.length);
@@ -91,7 +97,7 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
       return send(405);
     } catch (e) { return send(500, String(e)); }
   });
-  return new Promise((r) => server.listen(port, () => r({ server, port: server.address().port, root, close: () => new Promise((c) => server.close(c)) })));
+  return new Promise((r) => server.listen(port, () => r(Object.assign(m, { server, port: server.address().port, root, close: () => new Promise((c) => server.close(c)) }))));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

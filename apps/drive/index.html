@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drive</title><link rel="stylesheet" href="app.css"></head>
+<body>
+<header id="top"><a id="home" href="/myconnect/stickos/launcher.html" title="All apps">&#8592;</a><h1>Drive</h1>
+<nav id="tabs"></nav></header>
+<main id="view"></main>
+<div id="player" hidden></div>
+<dialog id="viewer"><div id="vbar"><button id="vclose" aria-label="Close">&#10005;</button><span id="vtitle"></span><span id="vtools"></span></div><div id="vbody"></div>
+<button id="vprev" class="vnav" aria-label="Previous">&#10094;</button><button id="vnext" class="vnav" aria-label="Next">&#10095;</button></dialog>
+<dialog id="ask"><form method="dialog"><p id="askMsg"></p><input id="askInput" autocomplete="off"><div class="btns"><button value="cancel">Cancel</button><button value="ok" id="askOk" class="primary">OK</button></div></form></dialog>
+<dialog id="picker"><div id="pickPath"></div><div id="pickList"></div><div class="btns"><button id="pickCancel">Cancel</button><button id="pickOk" class="primary">Use this folder</button></div></dialog>
+<div id="toast" hidden></div>
+<script type="module" src="app.js"></script></body></html>

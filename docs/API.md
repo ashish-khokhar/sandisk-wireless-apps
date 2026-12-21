@@ -52,3 +52,19 @@ Rows look like this:
 Open `device/stickos/probe.html` on the stick to find out: whether direct `/myconnect/...` URLs work without the cache
 token, content types for `.js`, `.wasm` and `.json`, whether MOVE overwrites, whether DELETE removes a non-empty
 folder, Range support, dotfiles in listings, odd file names, case sensitivity, parallel requests and throughput.
+
+## What the old Android app does (SanDisk Connect Drive 2.1.1)
+
+Worked out by reading the app's decompiled network code, so these are its requests, not a spec.
+
+- Files: `PROPFIND` (Depth 1) on `/files/<dir>/` for a listing, `MKCOL`, `MOVE` (rename and move), `DELETE`, `PUT`
+  upload and `GET` with `Range` for downloads and streaming. Every request sends `Connection: close`. On this firmware
+  the same tree is also served under `/myconnect/`, which is what StickOS uses.
+- Thumbnails: none from the stick. The app downloaded the image and scaled it on the phone.
+- Settings: `GET /settings.xml`, and a form `POST` to the same URL (`application/x-www-form-urlencoded`, with
+  `restart=allowed` added when a restart is OK). Fields seen: `ssid`, `version`, `numericversion`, `serial`, `model`,
+  `hostname`, `channel`, `timeout`, `security`, `auth`, `ap`, `sidelinken`, battery (`voltage`, …), `card`
+  (`format`, `label`, `free`, `total`, `mounted`, `readonly`), and a `features` block.
+- Password: HTTP Digest (`WWW-Authenticate: Digest`, MD5) once security is enabled.
+- Quirks: renaming a file to a name starting `---AirStash…` sends the stick a debug command, so avoid such names.
+- `/static/licenses.txt` holds the licence text. Firmware updates are uploaded as `/files/AIRST.DF2` or `wfd.df3`.
