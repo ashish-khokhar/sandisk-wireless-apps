@@ -33,6 +33,9 @@ treat it as best effort.
 The installer reads every file back after writing and repairs any the stick damaged (it has been seen to put one
 file's bytes on top of another). If a page is ever blank, run the bootstrap again.
 
+Deleting things seems to crash this stick's Wi-Fi, so installs and upgrades overwrite in place and never delete.
+Avoid big deletes in the stock UI too, if you can.
+
 If you change the code, rebuild the bootstrap with `node tools/make-bootstrap.mjs`.
 
 The stick is easily overwhelmed (it closes every connection after one request and chokes on bursts), so what gets
@@ -54,7 +57,7 @@ What it does:
 - Groups, tags, custom and hidden fields, attachments, expiry dates, entry history with restore, recycle bin, search.
 - TOTP codes, a password/passphrase generator, and a health report (weak, reused, expired, old).
 - CSV import and export, changing the password/key file/KDF.
-- Careful saving: write to a temp file, move it into place, read it back and compare. If another device changed the
+- Careful saving: write the file, read it back and compare, and keep a `.bak`. There's an optional safe-save mode (temp file + rename), off by default because the rename makes the stick delete a file. If another device changed the
   file in the meantime, the two versions are merged by entry UUID and modification time instead of one overwriting the other.
 - Auto-lock, clipboard clearing, auto-save.
 

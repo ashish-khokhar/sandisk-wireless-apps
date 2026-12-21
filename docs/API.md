@@ -38,6 +38,11 @@ Rows look like this:
   existing install. I don't know the exact trigger (overwriting, deleting or moving files all look suspicious), so the
   installer reads every file back after writing, rewrites anything that differs, and repeats the check because a
   rewrite can damage a neighbour (`verifyAndRepair` in `installer.js`).
+- **Deleting can crash the stick's Wi-Fi**, especially a big delete (a whole folder) but sometimes a single file. So
+  nothing in StickOS deletes unless you ask it to: apps are installed and upgraded in place, repairs overwrite instead
+  of delete-and-rewrite, and `writeAtomic` is a plain overwrite unless you pass `{ safe: true }` (temp file + rename,
+  where the rename makes the stick delete the old file). Uninstalling is the one place that still deletes, one file
+  at a time with pauses in between.
 - Every request is slow, roughly 150 ms to 2 s, so the SDK sends one at a time.
 - Browsers treat the stick as an insecure origin: no `crypto.subtle`, no service workers, no PWA install.
   `crypto.getRandomValues`, IndexedDB and localStorage work.

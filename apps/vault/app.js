@@ -1,4 +1,4 @@
-import { listVaults, Session, fs } from './store.js';
+import { listVaults, Session, fs, config as storeConfig } from './store.js';
 import { Database, KdbxError } from './kdbx/db.js';
 import { generatePassword, generatePassphrase, estimate } from './passgen.js';
 import { parseOtp, totp } from './totp.js';
@@ -14,7 +14,8 @@ const h = (tag, props = {}, ...kids) => {
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
   return e;
 };
-const PREF = { lockMin: 5, clipSec: 20, autosave: true, ...(() => { try { return JSON.parse(localStorage.getItem('vault.prefs') || '{}'); } catch { return {}; } })() };
+const PREF = { lockMin: 5, clipSec: 20, autosave: true, safeSave: false, ...(() => { try { return JSON.parse(localStorage.getItem('vault.prefs') || '{}'); } catch { return {}; } })() };
+storeConfig.safe = !!PREF.safeSave;
 const savePrefs = () => { try { localStorage.setItem('vault.prefs', JSON.stringify(PREF)); } catch {} };
 const KDF_PRESETS = { fast: { type: 'argon2id', memoryKiB: 8192, iterations: 3, parallelism: 2 }, balanced: { type: 'argon2id', memoryKiB: 32768, iterations: 4, parallelism: 2 }, strong: { type: 'argon2id', memoryKiB: 65536, iterations: 6, parallelism: 2 }, aes: { type: 'aes', rounds: 600000 } };
 
@@ -114,8 +115,8 @@ async function importDialog() {
   try {
     if (!/\.kdbx$/i.test(f.name)) throw new Error('Choose a .kdbx file');
     if (f.bytes[0] !== 0x03 || f.bytes[1] !== 0xd9 || f.bytes[2] !== 0xa2 || f.bytes[3] !== 0x9a) throw new Error('This is not a KeePass 2.x database');
-    if ((await listVaults()).some((v) => v.name === f.name)) { if (!(await confirmDlg('Replace?', `${f.name} already exists on the stick. Replace it? A .bak copy of the old one is kept.`, 'Replace', true))) return; try { await fs.writeAtomic('/' + f.name + '.bak', await fs.readBytes('/' + f.name)); } catch {} }
-    await fs.writeAtomic('/' + f.name, f.bytes); toast('Imported ' + f.name); showLock();
+    if ((await listVaults()).some((v) => v.name === f.name)) { if (!(await confirmDlg('Replace?', `${f.name} already exists on the stick. Replace it? A .bak copy of the old one is kept.`, 'Replace', true))) return; try { await fs.write('/' + f.name + '.bak', await fs.readBytes('/' + f.name)); } catch {} }
+    await fs.write('/' + f.name, f.bytes); toast('Imported ' + f.name); showLock();
   } catch (e) { toast(errText(e), true); }
 }
 
@@ -315,17 +316,17 @@ function settingsDialog() {
   const f = { name: h('input', { value: s.name }), desc: h('input', { value: s.description }), user: h('input', { value: s.defaultUser }), bin: h('input', { type: 'checkbox', checked: s.recycleBin, style: 'width:auto' }),
     hi: h('input', { type: 'number', value: s.historyMaxItems, min: -1 }), hs: h('input', { type: 'number', value: Math.round(s.historyMaxSize / 1024 / 1024 * 10) / 10, step: 0.5, min: -1 }),
     cipher: h('select', {}, h('option', { value: 'chacha20', selected: s.cipher === 'chacha20' }, 'ChaCha20'), h('option', { value: 'aes', selected: s.cipher === 'aes' }, 'AES-256')),
-    lock: h('input', { type: 'number', value: PREF.lockMin, min: 0 }), clip: h('input', { type: 'number', value: PREF.clipSec, min: 0 }), auto: h('input', { type: 'checkbox', checked: PREF.autosave, style: 'width:auto' }) };
+    lock: h('input', { type: 'number', value: PREF.lockMin, min: 0 }), clip: h('input', { type: 'number', value: PREF.clipSec, min: 0 }), auto: h('input', { type: 'checkbox', checked: PREF.autosave, style: 'width:auto' }), safe: h('input', { type: 'checkbox', checked: PREF.safeSave, style: 'width:auto' }) };
   const kdfInfo = h('div', { class: 'muted' }, s.kdf.type === 'aes' ? `AES-KDF · ${s.kdf.rounds.toLocaleString()} rounds` : `${s.kdf.type === 'argon2id' ? 'Argon2id' : 'Argon2d'} · ${Math.round(s.kdf.memoryKiB / 1024)} MiB · ${s.kdf.iterations} iterations · ${s.kdf.parallelism} lanes`);
   const preset = h('select', {}, h('option', { value: '' }, 'Change key derivation…'), ['fast', 'balanced', 'strong', 'aes'].map((k) => h('option', { value: k }, { fast: 'Fast — 8 MiB', balanced: 'Balanced — 32 MiB', strong: 'Strong — 64 MiB', aes: 'AES-KDF 600k rounds' }[k])));
   const bench = h('button', { onclick: async () => { const t0 = performance.now(); const { Database: D } = await import('./kdbx/db.js'); await D.create({ password: 'x', kdf: { type: 'argon2id', memoryKiB: 4096, iterations: 2, parallelism: 2 } }); const ms = performance.now() - t0; bench.textContent = `4 MiB×2 took ${Math.round(ms)} ms → Strong ≈ ${(ms * 16 * 3 / 1000).toFixed(1)} s on this device`; } }, 'Benchmark this device');
   const applyKdf = async () => { if (!preset.value) return; try { await d.setKdf(KDF_PRESETS[preset.value], pr.cb); toast('Key derivation changed'); dd.close(); changed(); } catch (e) { err.textContent = errText(e); } };
-  const ok = h('button', { class: 'pri', onclick: () => { try { d.updateSettings({ name: f.name.value, description: f.desc.value, defaultUser: f.user.value, recycleBin: f.bin.checked, historyMaxItems: +f.hi.value, historyMaxSize: f.hs.value < 0 ? -1 : Math.round(f.hs.value * 1048576), cipher: f.cipher.value }); PREF.lockMin = Math.max(0, +f.lock.value || 0); PREF.clipSec = Math.max(0, +f.clip.value || 0); PREF.autosave = f.auto.checked; savePrefs(); bumpLock(); dd.close(); changed(); } catch (e) { err.textContent = errText(e); } } }, 'Save');
+  const ok = h('button', { class: 'pri', onclick: () => { try { d.updateSettings({ name: f.name.value, description: f.desc.value, defaultUser: f.user.value, recycleBin: f.bin.checked, historyMaxItems: +f.hi.value, historyMaxSize: f.hs.value < 0 ? -1 : Math.round(f.hs.value * 1048576), cipher: f.cipher.value }); PREF.lockMin = Math.max(0, +f.lock.value || 0); PREF.clipSec = Math.max(0, +f.clip.value || 0); PREF.autosave = f.auto.checked; PREF.safeSave = f.safe.checked; storeConfig.safe = PREF.safeSave; savePrefs(); bumpLock(); dd.close(); changed(); } catch (e) { err.textContent = errText(e); } } }, 'Save');
   const dd = dlg('Settings', h('div', {}, h('div', { class: 'sep' }, 'This database'), h('label', {}, 'Name'), f.name, h('label', {}, 'Description'), f.desc, h('label', {}, 'Default username for new entries'), f.user,
     h('label', {}, f.bin, ' Use Recycle Bin when deleting'), h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', {}, 'Keep history items per entry (-1 = unlimited)'), f.hi), h('div', { class: 'grow' }, h('label', {}, 'History size limit (MB)'), f.hs)), h('label', {}, 'Encryption'), f.cipher,
     h('label', {}, 'Key derivation'), kdfInfo, h('div', { class: 'row', style: 'margin-top:6px' }, h('div', { class: 'grow' }, preset), h('button', { onclick: applyKdf }, 'Apply')), bench,
     h('div', { style: 'margin-top:10px' }, h('button', { onclick: () => { dd.close(); credDialog(); } }, 'Change password / key file…')),
-    h('div', { class: 'sep' }, 'This browser'), h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', {}, 'Auto-lock after (minutes, 0 = never)'), f.lock), h('div', { class: 'grow' }, h('label', {}, 'Clear clipboard after (s, 0 = never)'), f.clip)), h('label', {}, f.auto, ' Save automatically after each change'),
+    h('div', { class: 'sep' }, 'This browser'), h('div', { class: 'row' }, h('div', { class: 'grow' }, h('label', {}, 'Auto-lock after (minutes, 0 = never)'), f.lock), h('div', { class: 'grow' }, h('label', {}, 'Clear clipboard after (s, 0 = never)'), f.clip)), h('label', {}, f.auto, ' Save automatically after each change'), h('label', {}, f.safe, ' Safe save: temp file + rename (off by default: the rename makes the stick delete a file, which can crash its Wi-Fi). With it off, saves overwrite in place; a .bak copy is kept.'),
     h('div', { class: 'sep' }, 'About'), h('dl', { class: 'kv' }, h('dt', {}, 'Format'), h('dd', {}, 'KDBX ' + s.version + ' (saved as KDBX 4)'), h('dt', {}, 'Last written by'), h('dd', {}, s.generator || '—'), h('dt', {}, 'Password changed'), h('dd', {}, fmtDate(s.masterKeyChanged)), h('dt', {}, 'Entries'), h('dd', {}, String(d.allEntries().length))), err, pr.el), [h('button', { onclick: () => dd.close() }, 'Cancel'), ok]);
 }
 function credDialog() {

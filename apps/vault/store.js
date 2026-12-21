@@ -5,6 +5,8 @@ import { sha256 } from './lib/crypto.js';
 import { hex } from './kdbx/format.js';
 
 export const fs = appStorage('vault');
+/** safe = write a temp file and rename it over the database. Safer if the Wi-Fi drops mid-save, but the rename makes the stick delete a file, which can crash it. */
+export const config = { safe: false };
 const sig = (st) => (st ? `${st.size}|${st.mtime ? +st.mtime : ''}` : '');
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -42,10 +44,10 @@ export class Session {
       }
     }
     if (cur && !this.bakDone) {
-      try { await fs.writeAtomic(`/${this.name}.bak`, this.loaded && sig(cur) === this.sig ? this.loaded : await fs.readBytes(path), { type: 'application/octet-stream' }); this.bakDone = true; } catch { /* a failed backup must not block saving */ }
+      try { await fs.write(`/${this.name}.bak`, this.loaded && sig(cur) === this.sig ? this.loaded : await fs.readBytes(path), { type: 'application/octet-stream' }); this.bakDone = true; } catch { /* a failed backup must not block saving */ }
     }
     const bytes = await this.db.save({ onProgress });
-    await fs.writeAtomic(path, bytes, { type: 'application/octet-stream' });
+    await fs.writeAtomic(path, bytes, { type: 'application/octet-stream', safe: config.safe });
     const back = await fs.readBytes(path);
     if (back.length !== bytes.length || hex(sha256(back)) !== hex(sha256(bytes))) throw new Error('Read-back check failed: the stick returned different data than was written. The previous copy is in ' + this.name + '.bak');
     this.loaded = bytes; this.sig = sig(await fs.stat(path)); this.db.markSaved(); this.lastSaved = new Date();

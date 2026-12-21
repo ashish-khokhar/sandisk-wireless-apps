@@ -65,7 +65,8 @@ async function suite(label, mockOpts) {
       await sfs.write('/appdata/old/a.json', '{}'); await sfs.write('/apps/old/index.html', 'x');
       const mv = await migrateLegacy(sfs);
       assert.ok(fs.existsSync(path.join(mock.root, 'stickos/appdata/old/a.json')) && fs.existsSync(path.join(mock.root, 'stickos/apps/old/index.html')) && mv.length === 2);
-      assert.ok(!fs.existsSync(path.join(mock.root, 'appdata')) && !fs.existsSync(path.join(mock.root, 'apps'))); await sfs.removeAll('/stickos/appdata/old'); await sfs.removeAll('/stickos/apps/old'); ok('legacy /apps and /appdata migrate into /stickos');
+      assert.ok(!fs.existsSync(path.join(mock.root, 'appdata/old')) && !fs.existsSync(path.join(mock.root, 'apps/old'))); // moved, nothing deleted
+      await sfs.removeAll('/stickos/appdata/old'); await sfs.removeAll('/stickos/apps/old'); ok('legacy /apps and /appdata migrate into /stickos');
     }
     assert.ok(fs.existsSync(path.join(mock.root, 'stickos/appdata/notes/n1.json'))); ok('scope() is confined to its folder');
     assert.equal(await notes.readJSON('/missing.json', 'dflt'), 'dflt'); ok('readJSON fallback on 404');
@@ -76,7 +77,7 @@ async function suite(label, mockOpts) {
     fs.writeFileSync(path.join(dir, 'new-file.txt'), 'x');
     const up = await installPackage(sfs, packDir(dir).bytes, { unzipSync });
     assert.ok(up.upgraded && up.from === '1.0.0'); assert.ok(fs.existsSync(path.join(mock.root, 'stickos/apps/notes/new-file.txt')));
-    assert.deepEqual(fs.readdirSync(path.join(mock.root, 'stickos/apps')), ['notes']); ok('upgrade swaps folders, no .new/.old leftovers');
+    assert.deepEqual(fs.readdirSync(path.join(mock.root, 'stickos/apps')), ['notes']); ok('upgrade in place, no .new/.old leftovers');
     await assert.rejects(() => installPackage(sfs, packDir('apps/notes').bytes, { unzipSync }), /already installed/); ok('downgrade refused');
     assert.ok(fs.existsSync(path.join(mock.root, 'stickos/appdata/notes/n1.json'))); ok('upgrade keeps app data');
     await uninstallApp(sfs, 'notes', { keepData: true });

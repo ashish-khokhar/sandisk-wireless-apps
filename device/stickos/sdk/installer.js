@@ -66,7 +66,6 @@ export async function migrateLegacy(fs) {
       if (have.has(k.name) || /\.(new|old)-/.test(k.name)) continue;
       await fs.move(join(oldDir, k.name), join(newDir, k.name)); moved.push(join(oldDir, k.name));
     }
-    if (!(await fs.list(oldDir)).length) await fs.remove(oldDir).catch(() => {});
   }
   return moved;
 }
@@ -90,8 +89,7 @@ export async function verifyAndRepair(fs, items, { rounds = 4, onLog = () => {} 
     onLog(`round ${round}: ${bad.length} file(s) did not read back correctly, rewriting`);
     for (const it of bad) {
       repaired.add(it.path);
-      await fs.remove(it.path).catch(() => {});
-      await fs.write(it.path, it.bytes);
+      await fs.write(it.path, it.bytes); // overwrite in place: no delete
     }
   }
   throw new Error('The stick keeps returning damaged data for: ' + items.map((i) => i.path).slice(0, 5).join(', ') + '. Try again after restarting the stick.');
@@ -100,8 +98,7 @@ export async function verifyAndRepair(fs, items, { rounds = 4, onLog = () => {} 
 export async function saveRegistry(fs, reg) { await fs.writeJSONAtomic(REGISTRY, reg); }
 
 /**
- * Install or upgrade. Files are written to /stickos/apps/<id>.new-<rand>/ first and swapped in at the end,
- * so a dropped Wi-Fi connection mid-upload never leaves a half-installed app behind.
+ * Install or upgrade an app in place (see the note in the body about why nothing is deleted).
  * onProgress(done, total, label)
  */
 export async function installPackage(fs, bytes, { unzipSync, onProgress = () => {}, allowDowngrade = false } = {}) {
@@ -111,29 +108,16 @@ export async function installPackage(fs, bytes, { unzipSync, onProgress = () => 
   if (cur && !allowDowngrade && cmpVer(manifest.version, cur.version) < 0) {
     throw new Error(`${manifest.id} ${cur.version} is already installed (package is ${manifest.version})`);
   }
+  // Files are written straight into the app's folder (overwriting older versions). No staging folder, no rename,
+  // no delete: this stick can drop its Wi-Fi when it has to delete things. Files that a newer version no longer ships
+  // are left behind, which is harmless. verifyAndRepair below catches a half-written install.
   const final = join(APPS_DIR, manifest.id);
-  const stage = `${final}.new-${Math.random().toString(36).slice(2, 6)}`;
   const names = Object.keys(files);
   let done = 0;
-  try {
-    await fs.mkdirp(stage);
-    for (const name of names) {
-      onProgress(done++, names.length, name);
-      await fs.write(join(stage, name), files[name]);
-    }
-    onProgress(done, names.length, 'finishing');
-    if (await fs.exists(final)) {
-      const old = `${final}.old-${Math.random().toString(36).slice(2, 6)}`;
-      await fs.move(final, old);
-      try { await fs.move(stage, final); }
-      catch (e) { await fs.move(old, final).catch(() => {}); throw e; }
-      await fs.removeAll(old).catch(() => {});
-    } else {
-      await fs.move(stage, final);
-    }
-  } catch (e) {
-    await fs.removeAll(stage).catch(() => {});
-    throw e;
+  await fs.mkdirp(final);
+  for (const name of names) {
+    onProgress(done++, names.length, name);
+    await fs.write(join(final, name), files[name]);
   }
   // read back what we just installed (see verifyAndRepair)
   const expected = names.map((name) => ({ path: join(final, name), bytes: files[name] }));
