@@ -50,18 +50,57 @@ async function space() {
   } catch { /* cosmetic */ }
 }
 
-function openApp(a) {
+// The open app lives in the address (#app=<id>&at=<where inside it>), so a refresh, a bookmark or a shared link
+// reopens the same app at the same spot instead of dropping back to the app list.
+const appFromHash = () => { const q = new URLSearchParams(location.hash.slice(1)); return { id: q.get('app'), at: q.get('at') || '' }; };
+let openId = null, firstEntry = false;
+// Change the frame's page without adding a history step (setting .src would add one, which breaks Back/Forward).
+function goFrame(url) { const f = $('frame'); try { f.contentWindow.location.replace(url); } catch { f.src = url; } }
+function setHash(id, at, push) {
+  const h = id ? '#' + new URLSearchParams(at ? { app: id, at } : { app: id }) : location.pathname + location.search;
+  push ? history.pushState({ app: id }, '', h) : history.replaceState({ app: id }, '', h);
+}
+function openApp(a, { push = true, at = '' } = {}) {
   $('home').hidden = true; $('frame').hidden = false; $('back').hidden = false; $('menuBtn').hidden = true;
   $('title').textContent = a.name;
-  $('frame').src = `/myconnect${APPS_DIR}/${a.id}/${a.entry}`;
-  history.pushState({ app: a.id }, '');
+  const base = `/myconnect${APPS_DIR}/${a.id}/`;
+  // only reopen spots inside this app's own folder
+  const inner = at && !/^[a-z]+:|^\/\/|\.\./i.test(at) ? at : a.entry;
+  openId = a.id;
+  goFrame(base + inner);
+  setHash(a.id, at, push);
+  firstEntry = !push;
 }
+// keep #at= in step with where the app is (its page and its own #hash), e.g. Drive's current tab
+$('frame').addEventListener('load', () => {
+  let w; try { w = $('frame').contentWindow; void w.location.href; } catch { return; }
+  const track = () => {
+    if (!openId) return;
+    const base = `/myconnect${APPS_DIR}/${openId}/`;
+    const l = w.location; if (!l.pathname.startsWith(base)) return;
+    const at = l.pathname.slice(base.length) + l.search + l.hash;
+    if (at !== appFromHash().at) setHash(openId, at, false);
+  };
+  track(); w.addEventListener('hashchange', track); w.addEventListener('popstate', track);
+});
 function closeApp() {
-  $('frame').src = 'about:blank'; $('frame').hidden = true; $('home').hidden = false; $('back').hidden = true; $('menuBtn').hidden = false;
+  openId = null;
+  goFrame('about:blank'); $('frame').hidden = true; $('home').hidden = false; $('back').hidden = true; $('menuBtn').hidden = false;
   $('title').textContent = 'StickOS';
 }
-$('back').onclick = () => history.back();
-addEventListener('popstate', () => { if (!$('frame').hidden) closeApp(); });
+$('back').onclick = () => {
+  // opened straight from the address (refresh or bookmark): there's no list page behind us in history
+  if (firstEntry) { firstEntry = false; setHash(null, '', false); closeApp(); } else history.back();
+};
+addEventListener('popstate', () => {
+  const { id, at } = appFromHash(); const a = id && reg.apps.find((x) => x.id === id);
+  if (a) { if (openId !== id) openApp(a, { push: false, at }); firstEntry = false; } else if (!$('frame').hidden) closeApp();
+});
+function reopenFromHash() {
+  const { id, at } = appFromHash(); if (!id) return;
+  const a = reg.apps.find((x) => x.id === id);
+  if (a) openApp(a, { push: false, at }); else setHash(null, '', false);
+}
 
 // --- app details / uninstall -------------------------------------------
 let current = null;
@@ -186,4 +225,4 @@ async function checkUpdates(manual) {
 }
 $('checkNow').onclick = () => { $('installDlg').close(); checkUpdates(true); };
 
-refresh().then(() => setTimeout(() => checkUpdates(false), 1500));
+refresh().then(() => { reopenFromHash(); setTimeout(() => checkUpdates(false), 1500); });

@@ -128,7 +128,7 @@ function crumbs(path, go) {
   return h('div', { class: 'crumbs' }, out);
 }
 async function filesView() {
-  const my = ++gen; view.textContent = ''; 
+  const my = ++gen; view.textContent = ''; remember(); 
   const go = (p) => { S.cwd = p; S.sel.clear(); S.selecting = false; S.filter = ''; filesView(); };
   let entries;
   try { entries = await fs.list(S.cwd); } catch (e) { view.append(h('p', {}, 'Could not open this folder: ' + e.message), h('button', { onclick: () => go('/') }, 'Back to the top')); return; }
@@ -464,9 +464,13 @@ function homeCard(st) {
 
 // ---------------------------------------------------------------- tabs
 function show(tab) {
-  S.tab = tab; store.set('tab', tab);
+  S.tab = tab; store.set('tab', tab); remember();
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === tab);
   ({ files: filesView, photos: () => mediaView('image'), videos: () => mediaView('video'), music: musicView, backup: backupView, device: deviceView })[tab]();
 }
 for (const [id, label] of TABS) $('tabs').append(h('button', { dataset: { tab: id }, onclick: () => show(id) }, label));
-show(location.hash.slice(1) && TABS.some(([t]) => t === location.hash.slice(1)) ? location.hash.slice(1) : store.get('tab', 'files'));
+// #<tab> or #files:<folder> in the address, so a refresh comes back to the same place (location.replace: no extra Back steps)
+function remember() { const h = '#' + S.tab + (S.tab === 'files' && S.cwd !== '/' ? ':' + encodeURIComponent(S.cwd) : ''); if (location.hash !== h) location.replace(h); }
+{ const [t, dir] = decodeURIComponent(location.hash.slice(1)).split(/:(.*)/s);
+  if (t === 'files' && dir) S.cwd = dir;
+  show(TABS.some(([x]) => x === t) ? t : store.get('tab', 'files')); }
