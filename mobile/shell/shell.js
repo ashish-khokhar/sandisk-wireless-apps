@@ -42,7 +42,7 @@
         h('h2', {}, S.phase === 'joining' ? "Joining the stick's Wi-Fi" : 'Looking for your stick'),
         h('div', { class: 'spin' }),
         h('ul', { class: 'steps' }, (S.steps || []).map((s) => h('li', { class: s.status }, s.label))),
-        S.phase === 'joining' && h('p', { class: 'muted' }, 'If Android asks, tap the stick in the list and then Connect. The phone keeps mobile data for the internet while it is on the stick.'),
+        S.phase === 'joining' && h('p', { class: 'muted' }, S.platform === 'ios' ? 'When iOS asks to join the network, tap Join.' : 'If Android asks, tap the stick in the list and then Connect. The phone keeps mobile data for the internet while it is on the stick.'),
         h('div', { class: 'btns' }, h('button', { onclick: () => call('cancel') }, 'Cancel'))));
       return;
     }
@@ -63,7 +63,8 @@
   }
 
   function renderFirstRun() {
-    const ssid = h('input', { placeholder: 'Leave empty to find any SanDisk stick', autocomplete: 'off', autocapitalize: 'off' });
+    const ios = S.platform === 'ios';
+    const ssid = h('input', { placeholder: ios ? 'As shown in Settings \u2192 Wi-Fi' : 'Leave empty to find any SanDisk stick', autocomplete: 'off', autocapitalize: 'off' });
     const pw = h('input', { type: 'password', placeholder: 'Leave empty if it has none', autocomplete: 'off' });
     if (firstRunForm) { ssid.value = firstRunForm.ssid; pw.value = firstRunForm.pw; }
     view.append(h('div', { class: 'card' },
@@ -72,8 +73,8 @@
       S.message && h('p', { class: 'err' }, S.message),
       h('label', {}, "Stick's Wi-Fi name"), ssid,
       h('label', {}, "Stick's Wi-Fi password"), pw,
-      h('p', { class: 'muted' }, 'The password stays on this phone, encrypted with a key Android keeps in its secure hardware.'),
-      h('div', { class: 'btns' }, h('button', { class: 'pri', onclick: () => { firstRunForm = { ssid: ssid.value, pw: pw.value }; call('setup', ssid.value.trim(), pw.value); } }, 'Find my stick'))));
+      h('p', { class: 'muted' }, ios ? 'The password stays in this iPhone\u2019s keychain.' : 'The password stays on this phone, encrypted with a key Android keeps in its secure hardware.'),
+      h('div', { class: 'btns' }, h('button', { class: 'pri', onclick: () => { if (ios && !ssid.value.trim()) { ssid.focus(); ssid.placeholder = 'Needed on iPhone'; return; } firstRunForm = { ssid: ssid.value, pw: pw.value }; call('setup', ssid.value.trim(), pw.value); } }, 'Find my stick'))));
   }
 
   // ---------------------------------------------------------------- settings

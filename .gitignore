@@ -9,3 +9,5 @@ mobile/android/app/build/
 mobile/android/local.properties
 *.jks
 *.keystore
+mobile/ios/StickOS.xcodeproj/
+mobile/ios/build/

@@ -1,0 +1,24 @@
+name: ios
+# The iOS app isn't signed yet (that needs an Apple Developer account); this keeps it compiling.
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/ios/**', 'mobile/shell/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm ci && node tools/build-mobile.mjs
+      - run: brew install xcodegen
+      - name: Build for the simulator (unsigned)
+        working-directory: mobile/ios
+        run: |
+          xcodegen
+          xcodebuild -project StickOS.xcodeproj -scheme StickOS -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -40
+          test "${PIPESTATUS[0]}" -eq 0
