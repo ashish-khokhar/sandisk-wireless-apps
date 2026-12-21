@@ -172,14 +172,37 @@ $('catLoad').onclick = async () => {
 };
 
 // --- updates: check the catalog now and then, offer to update the apps and the launcher itself ----------------
+// raw.githubusercontent.com first; jsDelivr mirrors the same repo if raw is blocked (it may lag a few hours behind)
+const MIRROR = (u) => u.replace(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\//, 'https://cdn.jsdelivr.net/gh/$1/$2@$3/');
 async function fetchCatalog() {
   const url = store.get('stickos.catalog') || DEFAULT_CATALOG;
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
-  try {
-    const r = await fetch(url, { cache: 'no-store', signal: ctl.signal });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return { cat: await r.json(), base: new URL(url, location.href) };
-  } finally { clearTimeout(t); }
+  let lastErr;
+  for (const u of [...new Set([url, MIRROR(url)])]) {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch(u + (u.includes('?') ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return { cat: await r.json(), base: new URL(u, location.href) };
+    } catch (e) { lastErr = e.name === 'AbortError' ? new Error('no answer (no internet?)') : e; } finally { clearTimeout(t); }
+  }
+  throw lastErr;
+}
+/** After replacing files, make the browser drop its saved copies, or it keeps running the old version. */
+async function refreshCaches(paths) {
+  for (const p of paths) { try { await fetch(fs.url(p), { cache: 'reload' }); } catch { /* best effort */ } }
+}
+/** Install a StickOS core zip (launcher + SDK) from the catalog or from a file, then reload. */
+async function applyCore(zipBytes, say2) {
+  const files = unzipSync(zipBytes);
+  const names = Object.keys(files).filter((n) => !n.endsWith('/'));
+  if (!names.includes('stickos/launcher.html') || !names.includes('stickos/launcher.js')) throw new Error('that is not a StickOS update (no stickos/launcher.html inside)');
+  const items = names.map((n) => ({ path: '/' + n, bytes: files[n] }));
+  let i = 0;
+  for (const it of items) { say2(`Updating StickOS: ${++i}/${items.length} ${it.path.split('/').pop()}`); await fs.writeAtomic(it.path, it.bytes); }
+  say2('Checking the files…'); await verifyAndRepair(fs, items);
+  say2('Done. Reloading…'); await refreshCaches(items.map((x) => x.path));
+  store.set('stickos.lastCheck', '0');
+  location.reload();
 }
 async function download(entry, base) {
   const bytes = new Uint8Array(await (await fetch(new URL(entry.file, base), { cache: 'no-store' })).arrayBuffer());
@@ -189,7 +212,8 @@ async function download(entry, base) {
 async function checkUpdates(manual) {
   const box = $('updates');
   if (!manual && Date.now() - (+store.get('stickos.lastCheck') || 0) < 3600e3) return; // at most hourly
-  let got; try { got = await fetchCatalog(); } catch (e) { if (manual) { box.hidden = false; box.textContent = 'Could not reach the catalog (' + e.message + '). Your phone needs internet: turn on the stick\'s pass-through.'; } return; }
+  if (manual) { box.hidden = false; box.textContent = 'Checking for updates\u2026'; }
+  let got; try { got = await fetchCatalog(); } catch (e) { if (manual) { box.textContent = `Could not reach the catalog: ${e.message}. Your phone needs internet: use the stick over your home Wi-Fi, or turn on its pass-through. Without internet, use + Install \u2192 Update StickOS \u2192 Update from a file.`; } return; }
   store.set('stickos.lastCheck', String(Date.now()));
   const { cat, base } = got;
   const upd = (cat.apps || []).filter((a) => { const h = reg.apps.find((x) => x.id === a.id); return h && cmpVer(a.version, h.version) > 0; });
@@ -208,13 +232,10 @@ async function checkUpdates(manual) {
     go.onclick = async () => {
       go.disabled = true;
       try {
-        for (const a of upd) { msg.textContent = `Updating ${a.name}\u2026`; await installPackage(fs, await download(a, base), { unzipSync }); }
+        for (const a of upd) { msg.textContent = `Updating ${a.name}\u2026`; const r = await installPackage(fs, await download(a, base), { unzipSync }); await refreshCaches((r.expected || []).map((x) => x.path)); }
         if (coreNew) {
-          msg.textContent = 'Updating StickOS\u2026';
-          const files = unzipSync(await download(cat.core, base)); const items = [];
-          for (const [name, bytes] of Object.entries(files)) { if (name.endsWith('/')) continue; await fs.write('/' + name, bytes); items.push({ path: '/' + name, bytes }); }
-          await verifyAndRepair(fs, items);
-          location.reload(); return;
+          msg.textContent = 'Downloading StickOS\u2026';
+          await applyCore(await download(cat.core, base), (t) => { msg.textContent = t; }); return;
         }
         store.set('stickos.lastCheck', '0'); await refresh(); await checkUpdates(true);
       } catch (e) { msg.textContent = 'Update failed: ' + e.message; go.disabled = false; }
@@ -224,5 +245,18 @@ async function checkUpdates(manual) {
   if (fresh.length) box.append(Object.assign(document.createElement('button'), { textContent: 'Browse new apps', onclick: () => $('menuBtn').click() }));
 }
 $('checkNow').onclick = () => { $('installDlg').close(); checkUpdates(true); };
+$('updBtn').onclick = () => checkUpdates(true);
+$('coreVer').textContent = CORE_VERSION;
+$('coreInput').onchange = async () => {
+  const f = $('coreInput').files[0]; if (!f) return;
+  $('progress').hidden = false;
+  try { await applyCore(new Uint8Array(await f.arrayBuffer()), (t) => say(t)); } catch (e) { say('StickOS update failed: ' + e.message, 'err'); }
+  $('coreInput').value = '';
+};
+$('repairCore').onclick = async () => {
+  say('Fetching StickOS from the catalog\u2026');
+  try { const { cat, base } = await fetchCatalog(); if (!cat.core) throw new Error('the catalog has no StickOS entry'); await applyCore(await download(cat.core, base), (t) => say(t)); }
+  catch (e) { say('Reinstall failed: ' + e.message, 'err'); }
+};
 
 refresh().then(() => { reopenFromHash(); setTimeout(() => checkUpdates(false), 1500); });

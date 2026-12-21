@@ -8,6 +8,7 @@ body { background: var(--bg); color: var(--ink); font: 16px/1.4 system-ui, -appl
 #space { color: var(--muted); font-size: .8rem; }
 button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
 button:hover { border-color: var(--accent); }
+#updBtn { font-size: 1.1rem; padding: 4px 10px; }
 #menuBtn, #catLoad { background: var(--accent); color: #fff; border-color: var(--accent); }
 @media (prefers-color-scheme: dark) { #menuBtn, #catLoad { color: #0b1d16; } }
 button.danger { color: var(--danger); border-color: var(--danger); }

@@ -11,6 +11,7 @@
   <button id="back" hidden aria-label="Back to apps">&#8592;</button>
   <h1 id="title">StickOS</h1>
   <span id="space"></span>
+  <button id="updBtn" title="Check for updates" aria-label="Check for updates">&#x21bb;</button>
   <button id="menuBtn" aria-label="Install apps">+ Install</button>
 </header>
 
@@ -35,6 +36,12 @@
       <div class="row"><input id="catUrl" placeholder="catalog.json URL" spellcheck="false"><button type="button" id="catLoad">Load</button></div>
       <ul id="catList"></ul>
       <button type="button" id="checkNow">Check for updates now</button>
+    </details>
+    <details id="aboutBox">
+      <summary>Update StickOS</summary>
+      <p class="hint">This is StickOS <b id="coreVer"></b>. Updates normally come from the catalog (needs internet). With no internet, download <code>stickos-core-&lt;version&gt;.zip</code> from the repo's <code>dist</code> folder on another device and choose it here.</p>
+      <label class="drop"><input type="file" id="coreInput" accept=".zip" hidden><span>Update StickOS from a file</span></label>
+      <button type="button" id="repairCore">Reinstall StickOS from the catalog</button>
     </details>
     <div id="progress" hidden><progress id="bar2" max="1" value="0"></progress><small id="plabel"></small></div>
     <p id="msg" role="status"></p>

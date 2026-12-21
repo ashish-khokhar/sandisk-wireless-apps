@@ -118,7 +118,7 @@ export async function installPackage(fs, bytes, { unzipSync, onProgress = () => 
   await fs.mkdirp(final);
   for (const name of names) {
     onProgress(done++, names.length, name);
-    await fs.write(join(final, name), files[name]);
+    await fs.writeAtomic(join(final, name), files[name]); // delete, then write: this stick doesn't overwrite reliably
   }
   // read back what we just installed (see verifyAndRepair)
   const expected = names.map((name) => ({ path: join(final, name), bytes: files[name] }));

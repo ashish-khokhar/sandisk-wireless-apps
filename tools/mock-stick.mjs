@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml',
   png: 'image/png', txt: 'text/plain', wasm: 'application/wasm' };
 
-export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = false, noDirect = false, log = false } = {}) {
+export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = false, noDirect = false, log = false, cacheLong = false } = {}) {
   const root = path.resolve(dir, 'myconnect');
   fs.mkdirSync(root, { recursive: true });
   const token = (p, st) => (crypto.createHash('sha1').update(p + st.mtimeMs).digest('hex').slice(0, 8).toUpperCase()
@@ -80,7 +80,7 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
         }
         const ext = path.extname(p).slice(1).toLowerCase();
         res.writeHead(200, { Connection: 'close', 'Content-Type': (MIME[ext] || 'application/octet-stream') + (MIME[ext]?.startsWith('text') ? '; charset=utf-8' : ''),
-          'Content-Length': st.size, ETag: `"${st.mtimeMs | 0}"`, 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=0, must-revalidate' });
+          'Content-Length': st.size, ETag: `"${st.mtimeMs | 0}"`, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheLong ? 'max-age=86400' : 'max-age=0, must-revalidate' });
         return req.method === 'HEAD' ? res.end() : fs.createReadStream(p).pipe(res);
       }
       if (req.method === 'PUT') {

@@ -121,7 +121,11 @@ const todo = await fs.readJSON('/todo.json', { items: [] });
 
 You only need the bootstrap page once. After that the launcher checks the catalog (at most once an hour, when it opens)
 and shows a banner when there are updates or new apps. **Update all** installs new app versions and updates the
-launcher itself. **+ Install** lists everything in the catalog, and there's a "Check for updates now" button.
+launcher itself. The **↻** button at the top checks right away.
+
+No internet on the phone? Download `dist/stickos-core-<version>.zip` (and any `.stickapp`) on another device, then on
+the stick open **+ Install → Update StickOS → Update StickOS from a file**. The same panel has **Reinstall StickOS from
+the catalog**, which rewrites every launcher file. Use it if the launcher acts strangely after a bad write.
 
 The catalog is `dist/catalog.json` in this repo, read straight from GitHub
 (`https://raw.githubusercontent.com/ashish-khokhar/sandisk-wireless-apps/main/dist/catalog.json`), with the packages
