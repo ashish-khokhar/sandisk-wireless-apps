@@ -83,4 +83,45 @@ export const connectNetwork = (ssid) => form({ group: 'saved', action: 'connect'
 export const setSidelink = (on) => form({ sidelinken: on ? 'true' : 'false' });
 export const setAp = (on) => form({ ap: on ? 'true' : 'false' });
 /** Home-network state out of a parsed settings.xml. */
-export const homeState = (st) => ({ enabled: st.get('sidelink/enabled', 'sidelinken') === 'true', status: st.get('client/status'), ip: st.get('client/ip'), ap: st.get('ap'), ssid: st.get('client/ssid', 'client/name') });
+export const homeState = (st) => ({ enabled: st.get('sidelink/enabled', 'sidelink@enabled', 'sidelinken') === 'true', status: st.get('client@status', 'client/status'), ip: st.get('client@ip', 'client/ip'), ap: st.get('ap/enabled', 'ap@enabled', 'ap'), ssid: st.get('client@ssid', 'client/ssid', 'client/name') });
+
+// ---- everything else the stock app could change ---------------------------------------------------------------------
+// All of these are a form POST to /settings.xml. "restart=allowed" lets the stick restart its Wi-Fi to apply them.
+export const setPowerSave = (minutes) => form({ timeout: String(minutes), restart: 'allowed' });
+export const setChannel = (ch) => form({ channel: String(ch), restart: 'allowed' });
+export const setWifiName = (ssid) => form({ ssid, restart: 'allowed' });
+/** Password for the stick's own Wi-Fi (WPA2-PSK, 8-63 characters). */
+export const setWifiPassword = (password) => form({ security: 'wpa', password, restart: 'allowed' });
+export const removeWifiPassword = () => form({ security: 'none', restart: 'allowed' });
+
+/** One readable summary of what settings.xml holds. Field names are the ones the stock app parses. */
+export function describe(st) {
+  const g = (...k) => st.get(...k);
+  const card = {}; for (const [k, v] of Object.entries(st.values)) { const m = k.match(/^card[/@](.+)$/); if (m) card[m[1]] = v; }
+  const err = {}; for (const [k, v] of Object.entries(st.values)) { const m = k.match(/^storederror[/@](.+)$/); if (m) err[m[1]] = v; }
+  const feats = {}; for (const [k, v] of Object.entries(st.values)) { const m = k.match(/^features[/@](.+)$/); if (m) feats[m[1]] = v; }
+  return {
+    model: g('model'), buildModel: g('buildmodel'), host: g('hostname'), mac: g('serial'), ssid: g('ssid'),
+    firmware: g('version'), firmwareCode: g('numericversion'), pendingFirmware: g('pendingfirmware/build', 'pendingfirmware@build', 'pendingfirmware'),
+    wifiSecurity: g('security'), webAuth: g('auth'), channel: g('channel'), timeout: g('timeout'),
+    apEnabled: g('ap/enabled', 'ap@enabled'), clients: g('ap/clients', 'ap@clients', 'clients'),
+    battery: g('battery@status', 'battery/status'), voltage: g('battery@voltage', 'battery/voltage'),
+    usb: g('usb', 'usbmode'), bitrateWarn: g('bitrate@warn', 'bitrate/warn'), bitrateCritical: g('bitrate@critical', 'bitrate/critical'),
+    expectedApp: g('appversion/android', 'appversion@android'), card, error: Object.keys(err).length ? err : null, features: feats, home: homeState(st),
+  };
+}
+
+/** Text dump of everything the stick will tell us, with the password hashes blanked. For sharing when something's off. */
+export async function diagnostics() {
+  const grab = async (url, opts) => { try { const r = await fetch(url, { cache: 'no-store', ...opts }); const hd = [...r.headers].map(([k, v]) => `${k}: ${v}`).join('\n'); return `HTTP ${r.status}\n${hd}\n\n${await r.text()}`; } catch (e) { return 'failed: ' + e.message; } };
+  const scrub = (t) => t.replace(/(<(wpapsk|authhash|password)[^>]*>)[^<]*/gi, '$1[hidden]').replace(/((wpapsk|authhash|password)=")[^"]*/gi, '$1[hidden]');
+  const parts = [
+    ['when', new Date().toString()], ['page', location.href], ['browser', navigator.userAgent],
+    ['GET /settings.xml', scrub(await grab('/settings.xml'))],
+    ['GET /settings.xml?group=saved', scrub(await grab('/settings.xml?group=saved'))],
+    ['GET /static/licenses.txt (first 2 KB)', (await grab('/static/licenses.txt')).slice(0, 2048)],
+    ['HEAD /myconnect/', await grab('/myconnect/', { method: 'HEAD' })],
+    ['listing header', ((await grab('/myconnect/')).match(/<span[^>]*SpaceHeader[^>]*>/) || ['none'])[0]],
+  ];
+  return parts.map(([k, v]) => `===== ${k}\n${v}`).join('\n\n') + '\n';
+}

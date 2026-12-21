@@ -5,7 +5,7 @@ import { $, h, fmtSize, fmtDate, fmtTime, kindOf, ICON, toast, sleep, sortBy } f
 import { thumbFor, lazy } from './thumbs.js';
 import { fs, scan, cached } from './library.js';
 import { readTags } from './id3.js';
-import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState } from './settings.js';
+import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState, describe, diagnostics, setPowerSave, setChannel, setWifiName, setWifiPassword, removeWifiPassword } from './settings.js';
 
 const view = $('view');
 const TABS = [['files', 'Files'], ['photos', 'Photos'], ['videos', 'Videos'], ['music', 'Music'], ['backup', 'Backup'], ['device', 'Device']];
@@ -331,7 +331,7 @@ async function backupView() {
     if (!es.length) cList.append(h('p', { class: 'muted' }, 'No contact backups yet.'));
     for (const e of es) cList.append(h('div', { class: 'row' }, h('span', { class: 'ic' }, '👤'), h('span', { class: 'nm' }, h('b', {}, e.name), h('small', {}, fmtSize(e.size) + ' · ' + fmtDate(e.mtime))), h('a', { href: e.url, download: e.name }, h('button', {}, 'Restore'))));
   };
-  vcf.onchange = async () => { const f = vcf.files[0]; if (!f) return; const d = new Date(); const name = `contacts-${d.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.vcf`; try { await putFile('/Backup/Contacts/' + name, f); toast('Contacts saved'); drawContacts(); } catch (e) { toast(e.message, 6000); } };
+  vcf.onchange = async () => { const f = vcf.files[0]; if (!f) return; const d = new Date(); const z = (n) => String(n).padStart(2, '0'); const name = `Backup_${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}-${z(d.getSeconds())}.vcf`; /* same naming as the old app */ try { await putFile('/Backup/Contacts/' + name, f); toast('Contacts saved'); drawContacts(); } catch (e) { toast(e.message, 6000); } };
   view.append(
     h('div', { class: 'card' }, h('h2', {}, 'Back up photos and videos'),
       h('p', { class: 'muted' }, 'Pick the photos and videos on this device. Ones already copied (same name and size) are skipped, so you can run it again any time. Browsers can’t run in the background, so this is a button you press, not an automatic backup.'),
@@ -345,37 +345,77 @@ async function backupView() {
 }
 
 // ---------------------------------------------------------------- Device
-const LABELS = [['model', 'Model'], ['hostname', 'Host name'], ['ssid', 'Wi-Fi name'], ['version', 'Firmware'], ['serial', 'Serial'], ['channel', 'Wi-Fi channel'], ['timeout', 'Power-save timeout'], ['clients', 'Connected devices']];
+const STATUS_HELP = { connected: 'connected', connecting: 'trying to connect', failed: 'could not connect (wrong password or out of range?)', unknown: 'not connected', none: 'not connected' };
+const TIMEOUTS = [[0, 'Never'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour']]; // the choices the stock app offered
 async function deviceView() {
   const my = ++gen; view.textContent = 'Reading the stick…';
   let st = null, space = null, err = '';
   try { st = await readSettings(); } catch (e) { err = e.message; }
   try { space = await readSpace(); } catch { /* optional */ }
   if (my !== gen) return; view.textContent = '';
+  const tr = (rows) => h('table', { class: 'kv' }, rows.filter(([, v]) => v !== '' && v != null).map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))));
   if (space) {
     const used = space.total - space.free;
     view.append(h('div', { class: 'card' }, h('h2', {}, 'Storage'), h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(1, Math.round((used / space.total) * 100))}%` })), h('p', {}, `${fmtSize(used)} used of ${fmtSize(space.total)} · ${fmtSize(space.free)} free`)));
   }
+  view.append(diagCard());
   if (!st) { view.append(h('div', { class: 'card' }, h('h2', {}, 'Settings'), h('p', {}, 'This stick didn’t give up its settings (' + err + '). Everything else in Drive still works.'))); return; }
-  const rows = LABELS.map(([k, t]) => [t, st.get(k)]).filter(([, v]) => v);
-  const bat = Object.entries(st.values).filter(([k]) => k.startsWith('battery/') || k === 'battery').map(([k, v]) => `${k.split('/').pop()}: ${v}`).join(' · ');
-  if (bat) rows.push(['Battery', bat]);
-  const card = Object.entries(st.values).filter(([k]) => k.startsWith('card/')).map(([k, v]) => `${k.slice(5)}: ${v}`).join(' · ');
-  if (card) rows.push(['Card', card]);
-  view.append(h('div', { class: 'card' }, h('h2', {}, 'This device'), h('table', { class: 'kv' }, rows.map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))));
+  const d = describe(st);
+  if (d.error && (d.error.description || d.error.file)) {
+    view.append(h('div', { class: 'card' }, h('h2', {}, 'Last firmware error'), h('p', { class: 'muted' }, 'The stick keeps a note of its last internal crash. Useful if its Wi-Fi keeps dropping.'),
+      tr([['What', d.error.description], ['Where', d.error.file && `${d.error.file}:${d.error.line}`], ['Firmware', d.error.version], ['Address / PC', [d.error.address, d.error.pc].filter(Boolean).map((x) => '0x' + x).join(' / ')], ['When', d.error.timestamp]])));
+  }
+  const fw = d.firmware ? `${d.firmware}${d.firmwareCode ? ' (' + d.firmwareCode + ')' : ''}` : '';
+  view.append(h('div', { class: 'card' }, h('h2', {}, 'This device'), tr([
+    ['Model', [d.model, d.buildModel].filter(Boolean).join(' / ')], ['Wi-Fi name', d.ssid], ['Host name', d.host], ['MAC address', d.mac],
+    ['Firmware', fw + (/2050/.test(fw) || /^4\.1\.0/.test(d.firmware) ? ' — the last version SanDisk released' : '')], ['Firmware waiting to install', d.pendingFirmware && d.pendingFirmware !== '0' ? d.pendingFirmware : ''],
+    ['Battery', [d.battery, d.voltage && (d.voltage / 1000).toFixed(2) + ' V'].filter(Boolean).join(' · ')], ['USB mode', d.usb],
+    ['Own Wi-Fi security', d.wifiSecurity || 'none'], ['Web password', d.webAuth === 'all' ? 'on (everyone must log in)' : d.webAuth ? 'off' : ''],
+    ['Own Wi-Fi (access point)', d.apEnabled === 'false' ? 'off' : d.apEnabled ? 'on' : ''], ['Devices on its Wi-Fi', d.clients], ['Wi-Fi channel', d.channel],
+    ['Power-save timer', d.timeout === '0' ? 'never' : d.timeout && d.timeout + ' min'],
+    ['Home network', d.home.enabled ? `on, ${STATUS_HELP[d.home.status] || d.home.status || ''}${d.home.ssid ? ' (' + d.home.ssid + ')' : ''}${d.home.ip && d.home.ip !== '0.0.0.0' ? ' · ' + d.home.ip : ''}` : 'off'],
+    ['Video bitrate limits', [d.bitrateWarn && 'warn ' + d.bitrateWarn, d.bitrateCritical && 'max ' + d.bitrateCritical].filter(Boolean).join(' · ')],
+    ['Card', Object.entries(d.card).map(([k, v]) => `${k}: ${/^(free|total)$/.test(k) && /^\d+$/.test(v) ? fmtSize(+v * (+d.card.blocksize || 1)) : v}`).join(' · ')],
+    ['Firmware features', Object.entries(d.features).map(([k, v]) => `${k} v${v}`).join(' · ')],
+  ])));
+  view.append(homeCard(st), settingsCard(d));
+  view.append(h('details', { class: 'card' }, h('summary', {}, 'Everything the stick reported (raw)'), tr(Object.entries(st.values).map(([a, b]) => [a, /wpapsk|authhash/i.test(a) ? '[hidden]' : b]))));
+}
 
-  view.append(homeCard(st));
-  const ssid = h('input', { value: st.get('ssid') }), tmo = h('input', { type: 'number', min: 0, value: st.get('timeout'), style: 'width:7em' }), ch = h('input', { type: 'number', min: 1, max: 13, value: st.get('channel'), style: 'width:7em' });
-  const apply = (fields, opts, what, warn) => async () => {
-    if (!(await confirmBox(`${what}\n\n${warn}`, 'Apply'))) return;
-    try { const r = await postSettings(fields, opts); toast('Stick answered: ' + r.replace(/<[^>]+>/g, ' ').trim().slice(0, 80)); } catch (e) { toast(e.message, 6000); }
-  };
-  view.append(h('div', { class: 'card' }, h('h2', {}, 'Change settings'),
-    h('p', { class: 'muted' }, 'These use the same requests as the original app. The stick restarts its Wi-Fi after some of them, so this page will lose connection for a moment. The stick’s own Wi-Fi password is still set from the stock web UI.'),
-    h('p', {}, 'Wi-Fi name ', ssid, ' ', h('button', { onclick: apply({ ssid: ssid.value }, { restart: true }, `Rename the Wi-Fi to “${ssid.value}”?`, 'You will have to reconnect your phone to the new name.') }, 'Change')),
-    h('p', {}, 'Power-save timeout ', tmo, ' ', h('button', { onclick: apply({ timeout: tmo.value }, {}, `Set the power-save timeout to ${tmo.value}?`, 'The stick sleeps after this long without activity.') }, 'Change')),
-    h('p', {}, 'Wi-Fi channel ', ch, ' ', h('button', { onclick: apply({ channel: ch.value }, { restart: true }, `Switch to channel ${ch.value}?`, 'Wi-Fi will restart.') }, 'Change'))));
-  view.append(h('details', { class: 'card' }, h('summary', {}, 'Everything the stick reported'), h('table', { class: 'kv' }, Object.entries(st.values).map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b))))));
+function diagCard() {
+  const out = h('p', { class: 'muted' });
+  return h('div', { class: 'card' }, h('h2', {}, 'Diagnostics'),
+    h('p', { class: 'muted' }, 'Saves everything the stick reports (settings, saved networks, headers) into one text file on the stick, with password hashes blanked out. Send it to whoever is helping you.'),
+    h('div', { class: 'bar' }, h('button', { onclick: async () => {
+      out.textContent = 'Collecting…';
+      try { const text = await diagnostics(); const name = `diagnostics-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.txt`; await fs.write('/stickos/appdata/drive/' + name, text, { type: 'text/plain' });
+        const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name }, 'Download it'); out.textContent = `Saved as /stickos/appdata/drive/${name}. `; out.append(a);
+      } catch (e) { out.textContent = 'Failed: ' + e.message; } } }, 'Collect diagnostics')), out);
+}
+
+function settingsCard(d) {
+  const apply = async (what, warn, fn) => { if (!(await confirmBox(`${what}\n\n${warn}`, 'Apply'))) return; try { const r = await fn(); toast('The stick answered: ' + (r || 'ok')); } catch (e) { toast(e.message, 6000); } };
+  const ssid = h('input', { value: d.ssid, maxLength: 32 });
+  const tmo = h('select', {}, TIMEOUTS.map(([v, t]) => h('option', { value: v, selected: String(v) === d.timeout }, t)));
+  const ch = h('select', {}, Array.from({ length: 11 }, (_, i) => h('option', { value: i + 1, selected: String(i + 1) === d.channel }, 'Channel ' + (i + 1))));
+  const pw = h('input', { type: 'password', placeholder: 'New Wi-Fi password', autocomplete: 'new-password' }), pw2 = h('input', { type: 'password', placeholder: 'Same again', autocomplete: 'new-password' });
+  const ap = h('input', { type: 'checkbox', checked: d.apEnabled !== 'false' });
+  const homeOk = d.home.status === 'connected' && d.home.ip && d.home.ip !== '0.0.0.0';
+  return h('div', { class: 'card' }, h('h2', {}, 'Stick settings'),
+    h('p', { class: 'muted' }, 'The same settings the old app had. Most make the stick restart its Wi-Fi, so this page drops for 10–30 seconds; reload it after.'),
+    h('h3', { class: 'month' }, 'Wi-Fi name'), h('div', { class: 'bar' }, ssid, h('button', { onclick: () => { if (!ssid.value.trim() || ssid.value.length > 32) return toast('1 to 32 characters.'); apply(`Rename the stick’s Wi-Fi to “${ssid.value}”?`, 'Your phone will need to join the new name.', () => setWifiName(ssid.value.trim())); } }, 'Change')),
+    h('h3', { class: 'month' }, 'Power-save timer'), h('p', { class: 'muted' }, 'How long the stick waits with nobody connected before switching off. "Never" drains the battery but keeps it reachable on the home network.'),
+    h('div', { class: 'bar' }, tmo, h('button', { onclick: () => apply(`Set the power-save timer to ${tmo.selectedOptions[0].text}?`, 'Takes effect after the Wi-Fi restarts.', () => setPowerSave(tmo.value)) }, 'Change')),
+    h('h3', { class: 'month' }, 'Wi-Fi channel'), h('p', { class: 'muted' }, 'Pick 1, 6 or 11 if a neighbour’s network is slowing it down. While it’s on your home network it probably has to use your router’s channel, since it has one radio.'),
+    h('div', { class: 'bar' }, ch, h('button', { onclick: () => apply(`Switch the stick’s Wi-Fi to channel ${ch.value}?`, 'Wi-Fi restarts.', () => setChannel(ch.value)) }, 'Change')),
+    h('h3', { class: 'month' }, 'Wi-Fi password'), h('p', { class: 'muted' }, `Right now: ${d.wifiSecurity && d.wifiSecurity !== 'none' ? d.wifiSecurity.toUpperCase() + ' password set' : 'open, anyone nearby can join'}. 8 to 63 characters. Write it down: I don’t know of a reset that clears it.`),
+    h('div', { class: 'bar' }, pw, pw2, h('button', { onclick: () => {
+      if (pw.value.length < 8 || pw.value.length > 63) return toast('The password must be 8 to 63 characters.'); if (pw.value !== pw2.value) return toast('The two passwords don’t match.');
+      apply('Set this password on the stick’s Wi-Fi?', 'Every phone has to rejoin with the new password.', () => setWifiPassword(pw.value)); } }, 'Set password'),
+      d.wifiSecurity && d.wifiSecurity !== 'none' && h('button', { class: 'danger', onclick: () => apply('Remove the Wi-Fi password?', 'Anyone in range will be able to join the stick and read the card.', removeWifiPassword) }, 'Remove password')),
+    h('h3', { class: 'month' }, 'Own Wi-Fi (access point)'),
+    h('p', { class: 'muted' }, homeOk ? `Turning this off leaves the stick reachable only through your home network (${d.home.ip}). I don’t know whether it turns its own Wi-Fi back on by itself if that network disappears, so only do this once home Wi-Fi has been reliable for a while.` : 'Only available while the stick is connected to your home network, so you can’t lock yourself out.'),
+    h('div', { class: 'bar' }, h('label', {}, ap, ' Stick broadcasts its own Wi-Fi'), h('button', { disabled: !homeOk, onclick: () => apply(ap.checked ? 'Turn the stick’s own Wi-Fi on?' : 'Turn the stick’s own Wi-Fi off?', ap.checked ? '' : `From now on open http://${d.home.ip}/myconnect/stickos/launcher.html on your home network.`, () => setAp(ap.checked)) }, 'Apply')));
 }
 
 // Home Wi-Fi: let the stick join your router, so the whole family can reach it any time (the old app called it pass-through).

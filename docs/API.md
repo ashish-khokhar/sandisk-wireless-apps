@@ -66,5 +66,7 @@ Worked out by reading the app's decompiled network code, so these are its reques
   `hostname`, `channel`, `timeout`, `security`, `auth`, `ap`, `sidelinken`, battery (`voltage`, …), `card`
   (`format`, `label`, `free`, `total`, `mounted`, `readonly`), and a `features` block.
 - Password: HTTP Digest (`WWW-Authenticate: Digest`, MD5) once security is enabled.
-- Quirks: renaming a file to a name starting `---AirStash…` sends the stick a debug command, so avoid such names.
+- Renaming a file to `---AirStash…` triggered debug switches inside the old phone app (logging and so on). The stick
+  itself treats it as an ordinary rename.
+- The full list of settings and values is in [DEVICE.md](DEVICE.md).
 - `/static/licenses.txt` holds the licence text. Firmware updates are uploaded as `/files/AIRST.DF2` or `wfd.df3`.

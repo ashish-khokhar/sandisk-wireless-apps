@@ -22,7 +22,7 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
     return p === root || p.startsWith(root + path.sep) ? p : null;
   };
 
-  const m = { posted: [], saved: [], sidelink: 'false' };
+  const m = { posted: [], saved: [], sidelink: 'false', security: 'none', ap: 'true' };
   const server = http.createServer(async (req, res) => {
     const send = (code, body = '', headers = {}) => { res.writeHead(code, { Connection: 'close', ...headers }); res.end(body); };
     let u;
@@ -42,12 +42,14 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
         if (f.get('group') === 'saved' && f.get('action') === 'delete') m.saved = m.saved.filter((n) => n.name !== f.get('ssid'));
         if (f.get('group') === 'saved' && f.get('action') === 'connect') { m.client = { ssid: f.get('ssid'), status: 'connecting', at: Date.now() }; }
         if (f.has('sidelinken')) m.sidelink = f.get('sidelinken');
+        if (f.has('security')) m.security = f.get('security');
+        if (f.has('ap')) m.ap = f.get('ap');
         send(200, '<status>ok</status>', { 'Content-Type': 'text/xml' }); }); }
       const nets = (l) => l.map((n) => `<ssid name="${n.name}" security="${n.security}" rssi="${n.rssi ?? -60}" connected="${m.client?.status === 'connected' && m.client.ssid === n.name}"/>`).join('');
       if (q.get('group') === 'scan') return send(200, Date.now() - (m.scanAt || 0) < 1500 ? '<status>scanning</status>' : `<scan>${nets([{ name: 'HomeNet', security: 'wpa2', rssi: -48 }, { name: 'Neighbour', security: 'wep', rssi: -80 }])}</scan>`, { 'Content-Type': 'text/xml' });
       if (q.get('group') === 'saved') return send(200, `<saved>${nets(m.saved)}</saved>`, { 'Content-Type': 'text/xml' });
       if (m.client?.status === 'connecting' && Date.now() - m.client.at > 2500) m.client.status = 'connected';
-      return send(200, `<?xml version="1.0"?><settings><ssid>MockStick</ssid><version>4.1.0</version><numericversion>4100</numericversion><serial>MOCK0001</serial><model>A03E</model><hostname>airstash</hostname><channel>6</channel><timeout>10</timeout><sidelink><enabled>${m.sidelink}</enabled></sidelink><client><status>${m.client?.status || 'unknown'}</status><ip>${m.client?.status === 'connected' ? '192.168.1.50' : '0.0.0.0'}</ip><ssid>${m.client?.ssid || ''}</ssid></client><battery><voltage>3950</voltage></battery><card><format>exfat</format><mounted>true</mounted></card></settings>`, { 'Content-Type': 'text/xml' });
+      return send(200, `<?xml version="1.0"?><settings><ssid>MockStick</ssid><version>4.1.0 (2050S)</version><numericversion>2050</numericversion><serial>D0:E4:0B:00:00:01</serial><model>A03S</model><buildmodel>WFD</buildmodel><hostname>airstash</hostname><security>${m.security}</security><auth>none</auth><channel>6</channel><timeout>15</timeout><ap><enabled>${m.ap}</enabled><clients>1</clients></ap><sidelink><enabled>${m.sidelink}</enabled></sidelink><client ssid="${m.client?.ssid || ''}" status="${m.client?.status || 'unknown'}" ip="${m.client?.status === 'connected' ? '192.168.1.50' : '0.0.0.0'}"/><battery status="high" voltage="3950"/><bitrate warn="6000" critical="8000"/><storederror><description>Watchdog reset</description><file>wifi.c</file><line>812</line><version>2050</version><address>2001F3A0</address><pc>0800C1D4</pc><timestamp>2026-12-20-213344</timestamp></storederror><card><format>exfat</format><label>CONNECT</label><serial>1234ABCD</serial><free>1100795904</free><total>1999912960</total><blocksize>512</blocksize><mounted>true</mounted><readonly>false</readonly></card><features><exfat>1</exfat><security>1</security><cachent>1</cachent><firmwareupdate>2</firmwareupdate><restart>1</restart></features></settings>`, { 'Content-Type': 'text/xml' });
     }
     if (!u.startsWith('/myconnect')) return send(404, 'Not found');
     if (noDirect && req.method === 'GET' && !viaCache && !u.endsWith('/')) return send(404, 'Not found');

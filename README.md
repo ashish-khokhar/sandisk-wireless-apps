@@ -58,8 +58,9 @@ install on your phone. Open it from the launcher.
 - **Music**: a player with queue, shuffle, cover art and tags (ID3). It keeps playing while you browse.
 - **Backup**: copy photos and videos from your phone to the stick (already-copied ones are skipped), and keep contact
   files (`.vcf`). A web page can't run in the background, so it's a button you press, not an automatic backup.
-- **Device**: free space, firmware, battery and the other things the stick reports, and the safe settings (Wi-Fi name,
-  power-save timeout, channel).
+- **Device**: everything the stick reports (firmware, battery, card, home-network link, its last firmware crash) and
+  every setting the old app had: Wi-Fi name and password, power-save timer, channel, turning its own Wi-Fi off (only
+  while it's on your home network). **Collect diagnostics** saves a text dump of what your stick returns.
 - **Home Wi-Fi**: scan for your router, save it with its password and connect. The stick then also joins your home
   network, so everyone at home can use it without switching Wi-Fi. It keeps its own Wi-Fi as well, so you can always
   get back in. The Device tab shows the stick's address on your home network once it's connected.
@@ -68,7 +69,8 @@ The stick has no media index, so the first visit to Photos, Videos or Music walk
 card) and remembers the result. Press Rescan after adding files.
 
 How it was built: I read the old Android app (`com.sandisk.connect` 2.1.1) to see which requests it makes: the WebDAV
-verbs for files, and `/settings.xml` for the device settings. No code from it is used. `docs/API.md` has what I found.
+verbs for files, and `/settings.xml` for the device settings. No code from it is used. [docs/DEVICE.md](docs/DEVICE.md)
+lists every setting and value I found, and [docs/IDEAS.md](docs/IDEAS.md) has what could come next.
 
 ## Vault
 
