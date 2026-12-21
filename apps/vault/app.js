@@ -53,7 +53,7 @@ function confirmDlg(title, text, okLabel = 'OK', danger = false) {
 }
 function promptDlg(title, label, value = '') {
   return new Promise((res) => { let r = null; const i = h('input', { value }); const go = () => { r = i.value; d.close(); };
-    i.onkeydown = (e) => e.key === 'Enter' && go();
+    i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); // (an on* handler that returns false cancels the keystroke)
     const d = dlg(title, h('div', {}, h('label', {}, label), i), [h('button', { onclick: () => d.close() }, 'Cancel'), h('button', { class: 'pri', onclick: go }, 'OK')], { onClose: () => res(r) }); i.focus(); });
 }
 function progressUI() { const el = h('div', { class: 'muted' }); return { el, cb: (p) => { el.textContent = typeof p === 'number' ? `Working… ${Math.round(p * 100)}%` : 'Working…'; } }; }
@@ -78,7 +78,7 @@ async function showLock(msg = '') {
     try { S = await Session.open(sel.value, { password: pw.value || undefined, keyfile: keyfile || undefined, onProgress: pr.cb }); pw.value = ''; enterApp(); }
     catch (e) { S = null; status.replaceChildren(h('span', { class: 'err' }, e.code === 'BAD_CREDENTIALS' ? 'Wrong password or key file.' : errText(e))); openBtn.disabled = false; }
   };
-  openBtn.onclick = go; pw.onkeydown = (e) => e.key === 'Enter' && go();
+  openBtn.onclick = go; pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   if (vaults.length) L.append(h('div', { class: 'card' }, h('label', {}, 'Database'), sel, h('label', {}, 'Password'), pw, h('div', { class: 'row', style: 'margin-top:8px' }, kfBtn, kfLabel), h('div', { style: 'margin-top:12px' }, openBtn), status));
   else L.append(h('div', { class: 'card muted' }, 'No databases on the stick yet. Create one or import an existing .kdbx file.'));
   L.append(h('div', { class: 'row' }, h('button', { onclick: createDialog }, 'New database…'), h('button', { onclick: importDialog }, 'Import .kdbx…')));
