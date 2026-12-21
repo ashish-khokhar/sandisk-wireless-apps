@@ -4,7 +4,7 @@
   "version": "1.3.0",
   "file": "stickos-core-1.3.0.zip",
   "size": 54969,
-  "sha256": "3fa1109dd9e1b5dcc6e4d3530f54e7547787cc69e610ebb4bc30b216e8e908f8"
+  "sha256": "8aed2ba4dc29347fa0a969f36c75332851531140d9a5e42c3b260824102c3f72"
  },
  "apps": [
   {
@@ -17,7 +17,7 @@
    ],
    "file": "drive-1.3.0.stickapp",
    "size": 22546,
-   "sha256": "17998f3617816845dbc79f5d03752a0a59c97032ca931498f5ecc99516f7b84a"
+   "sha256": "fea13702172b1350b4a774b72f9580c997cad2f0df96f7cea3148bab7dc23df4"
   },
   {
    "id": "notes",
@@ -29,7 +29,7 @@
    ],
    "file": "notes-1.0.0.stickapp",
    "size": 5283,
-   "sha256": "8fe6785b014e4a5a019fc12178d6aff9edb0afec1aec03afc78583f55285b8e1"
+   "sha256": "b6730471a2d4b86d0836283f7c63836a3e2ccfa132c518b0bba3fe64172994f1"
   },
   {
    "id": "vault",
@@ -41,7 +41,7 @@
    ],
    "file": "vault-1.0.1.stickapp",
    "size": 63411,
-   "sha256": "9733c5a3042245aede57d1a0d3ad0ed01de56b474fd746133256dc27ab4ed8d7"
+   "sha256": "ff78e6706bf66de00abda65a890b183f24590023ce696a62c7118f0a7fc355fa"
   }
  ]
 }
