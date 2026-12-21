@@ -17,7 +17,7 @@ export async function buildMobile(out = 'mobile/android/app/src/main/assets/www'
   for (const d of fs.readdirSync(staged.apps, { withFileTypes: true }).filter((e) => e.isDirectory())) {
     cp(path.join(staged.apps, d.name), path.join(out, 'myconnect/stickos/apps', d.name));
     const m = JSON.parse(fs.readFileSync(path.join(staged.apps, d.name, 'manifest.json'), 'utf8'));
-    apps.push({ id: m.id, name: m.name, version: m.version, entry: m.entry, icon: m.icon, description: m.description });
+    apps.push({ id: m.id, name: m.name, version: m.version, entry: m.entry, icon: m.icon, description: m.description, ...(m.replaces ? { replaces: m.replaces } : {}) });
   }
   const core = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
   fs.writeFileSync(path.join(out, '_app/bundle.json'), JSON.stringify({ core, apps }, null, 1));

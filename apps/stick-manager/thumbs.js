@@ -8,7 +8,7 @@ const SIZE = 240;
 const queue = asyncPool();
 let dbp;
 const db = () => (dbp ||= new Promise((res, rej) => {
-  const q = indexedDB.open('stickos-drive', 1);
+  const q = indexedDB.open('stick-manager', 1);
   q.onupgradeneeded = () => { q.result.createObjectStore('thumbs'); q.result.createObjectStore('lib'); };
   q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
 }));

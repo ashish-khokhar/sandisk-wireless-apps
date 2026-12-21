@@ -87,6 +87,7 @@ final class StickLink implements StickServer.Listener {
         this.secrets = new SecretStore(this.ctx);
         this.server = server;
         this.observer = observer;
+        server.setCredentials(webUser(), webPass());
     }
 
     // ------------------------------------------------------------------ public API (called from the JS bridge)
@@ -107,7 +108,23 @@ final class StickLink implements StickServer.Listener {
         emit();
     }
 
-    void setPassword(String password) { secrets.put("wifi", password); emit(); }
+    void setPassword(String password) { secrets.put("wifi", password); server.setCredentials(webUser(), webPass()); emit(); }
+
+    // The stick's web login (HTTP Digest), asked for when it is reached through the home network. Until one is saved
+    // we try the stick's Wi-Fi password with user "owner", which is what the old SanDisk app set up.
+    private String webUser() { String u = secrets.get("webUser"); return u != null ? u : "owner"; }
+    private String webPass() { String p = secrets.get("webPass"); return p != null ? p : secrets.get("wifi"); }
+    void saveWebLogin(String user, String password) {
+        secrets.put("webUser", empty(user) ? null : user.trim());
+        secrets.put("webPass", password);
+        server.setCredentials(webUser(), webPass());
+        search(true);
+    }
+    @Override public void onLoginRequired(String realm) {
+        if (!isConnected()) return;
+        message = "The stick asked for its web login" + (empty(realm) ? "." : " (\u201C" + realm + "\u201D).") + " Enter the user name and password set in Stick Manager \u2192 Device \u2192 Web login.";
+        setPhase("needsLogin");
+    }
 
     void forget() {
         gen++;
@@ -115,6 +132,7 @@ final class StickLink implements StickServer.Listener {
         server.setUpstream(null, null, 80);
         prefs.edit().clear().apply();
         secrets.clear();
+        server.setCredentials(null, null);
         current = null; info = null; via = null; host = null; message = null;
         setPhase("idle");
     }
@@ -154,7 +172,7 @@ final class StickLink implements StickServer.Listener {
             if (c == null || !c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
             String gw = gateway(cm.getLinkProperties(n));
             if (!STICK_GATEWAY.equals(gw)) continue;
-            StickProbe.Info i = StickProbe.probe(dialer(n), gw, 2500);
+            StickProbe.Info i = StickProbe.probe(dialer(n), gw, 2500, webUser(), webPass());
             if (matches(i, wantMac)) { stepDone(); connected(g, n, gw, "stick", i); return; }
         }
         stepFail();
@@ -169,7 +187,7 @@ final class StickLink implements StickServer.Listener {
             String last = prefs.getString("homeIp", null);
             if (last != null) {
                 step("Trying its last home address " + last, "on");
-                StickProbe.Info i = StickProbe.probe(d, last, 2000);
+                StickProbe.Info i = StickProbe.probe(d, last, 2000, webUser(), webPass());
                 if (g != gen) return;
                 if (matches(i, wantMac)) { stepDone(); connected(g, act, last, "home", i); return; }
                 stepFail();
@@ -177,14 +195,14 @@ final class StickLink implements StickServer.Listener {
             step("Looking for it on your home Wi-Fi", "on");
             for (String h : discover(g, 4000)) {
                 if (g != gen) return;
-                StickProbe.Info i = StickProbe.probe(d, h, 2000);
+                StickProbe.Info i = StickProbe.probe(d, h, 2000, webUser(), webPass());
                 if (matches(i, wantMac)) { stepDone(); connected(g, act, h, "home", i); return; }
             }
             stepFail();
             String own = ownIpv4(alp);
             if (own != null) {
                 step("Checking every address on " + own.substring(0, own.lastIndexOf('.')) + ".x", "on");
-                StickProbe.Info i = StickProbe.scanSubnet(d, own, wantMac, 700, 32);
+                StickProbe.Info i = StickProbe.scanSubnet(d, own, x -> matches(x, wantMac), 700, 32, webUser(), webPass());
                 if (g != gen) return;
                 if (i != null) { stepDone(); connected(g, act, i.host, "home", i); return; }
                 stepFail();
@@ -275,7 +293,7 @@ final class StickLink implements StickServer.Listener {
                 if (c == null || !c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;
                 String gw = gateway(cm.getLinkProperties(n));
                 if (!STICK_GATEWAY.equals(gw)) continue;
-                StickProbe.Info i = StickProbe.probe(dialer(n), gw, 2500);
+                StickProbe.Info i = StickProbe.probe(dialer(n), gw, 2500, webUser(), webPass());
                 if (i != null) { if (savePw) secrets.put("wifi", pw); stepDone(); connected(g, n, gw, "stick", i); watchDefault(); return; }
             }
         }
@@ -291,7 +309,7 @@ final class StickLink implements StickServer.Listener {
         for (int tries = 0; tries < 8 && g == gen; tries++) {
             String gw = gateway(cm.getLinkProperties(n));
             if (gw == null) gw = STICK_GATEWAY;
-            StickProbe.Info i = StickProbe.probe(dialer(n), gw, 2500);
+            StickProbe.Info i = StickProbe.probe(dialer(n), gw, 2500, webUser(), webPass());
             if (i != null) {
                 if (pwToSave != null) secrets.put("wifi", pwToSave);
                 stepDone();
@@ -313,11 +331,16 @@ final class StickLink implements StickServer.Listener {
         server.setUpstream(dialer(n), h, 80);
         SharedPreferences.Editor e = prefs.edit().putBoolean("setup", true);
         if (i.mac != null) e.putString("mac", i.mac);
-        if (i.ssid != null) e.putString("ssid", i.ssid);           // learn its Wi-Fi name, so next time we ask for exactly that network
+        if (i.ssid != null && !i.needsLogin) e.putString("ssid", i.ssid);           // learn its Wi-Fi name, so next time we ask for exactly that network
         if ("home".equals(how)) e.putString("homeIp", h);
         else if (i.homeIp != null) e.putString("homeIp", i.homeIp);
         e.apply();
         if ("home".equals(how)) { releaseJoin(); watchDefault(); }
+        if (i.needsLogin) {
+            message = "Found your stick on the home network, but it asks for its web login. Enter the user name and password set in Stick Manager \u2192 Device \u2192 Web login.";
+            setPhase("needsLogin");
+            return;
+        }
         setPhase("connected");
     }
 
@@ -337,7 +360,7 @@ final class StickLink implements StickServer.Listener {
         final Network n = current; final String h = host;
         if (n == null || h == null) return;
         worker.execute(() -> {
-            for (int t = 0; t < 3; t++) { if (StickProbe.probe(dialer(n), h, 2500) != null) return; sleep(800); }
+            for (int t = 0; t < 3; t++) { if (StickProbe.probe(dialer(n), h, 2500, webUser(), webPass()) != null) return; sleep(800); }
             lost("The stick stopped answering.");
         });
     }
@@ -388,7 +411,12 @@ final class StickLink implements StickServer.Listener {
         return hosts;
     }
 
-    private static boolean matches(StickProbe.Info i, String wantMac) { return i != null && (wantMac == null || wantMac.equalsIgnoreCase(i.mac)); }
+    /** Our stick? By MAC once known; a stick that only showed its login prompt is matched by its realm (its Wi-Fi name). */
+    private boolean matches(StickProbe.Info i, String wantMac) {
+        if (i == null) return false;
+        if (i.needsLogin) { String ssid = prefs.getString("ssid", null); return ssid != null && ssid.equals(i.ssid); }
+        return wantMac == null || wantMac.equalsIgnoreCase(i.mac);
+    }
 
     static Dialer dialer(Network n) {
         return (h, p, t) -> {
@@ -454,7 +482,7 @@ final class StickLink implements StickServer.Listener {
         b.append("],\"stick\":").append(info == null ? "null" : info.toJson());
         if (prefs.getBoolean("setup", false)) {
             b.append(",\"saved\":{").append(Json.kv("mac", prefs.getString("mac", null))).append(',').append(Json.kv("ssid", prefs.getString("ssid", null))).append(',')
-             .append(Json.kv("homeIp", prefs.getString("homeIp", null))).append(",\"hasPassword\":").append(secrets.get("wifi") != null).append('}');
+             .append(Json.kv("homeIp", prefs.getString("homeIp", null))).append(",\"hasPassword\":").append(secrets.get("wifi") != null).append(',').append(Json.kv("webUser", webUser())).append(",\"hasWebPassword\":").append(secrets.get("webPass") != null).append('}');
         } else b.append(",\"saved\":null");
         return b.append('}').toString();
     }

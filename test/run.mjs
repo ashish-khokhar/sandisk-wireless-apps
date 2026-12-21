@@ -84,6 +84,19 @@ async function suite(label, mockOpts) {
     assert.ok(!fs.existsSync(path.join(mock.root, 'stickos/apps/notes')) && fs.existsSync(path.join(mock.root, 'stickos/appdata/notes/n1.json'))); ok('uninstall keeps data by default');
     await uninstallApp(sfs, 'notes', { keepData: false });
     assert.ok(!fs.existsSync(path.join(mock.root, 'stickos/appdata/notes'))); assert.equal((await loadRegistry(sfs)).apps.length, 0); ok('uninstall with keepData=false removes data');
+
+    // an app that replaces another (Stick Manager replacing the old "drive" app) removes the old one once installed
+    const old = tmp(); fs.cpSync('apps/notes', old, { recursive: true });
+    fs.writeFileSync(path.join(old, 'manifest.json'), JSON.stringify({ id: 'drive', name: 'Drive', version: '1.4.0', entry: 'index.html' }));
+    await installPackage(sfs, packDir(old).bytes, { unzipSync });
+    await sfs.writeJSON('/stickos/appdata/drive/diag.json', { x: 1 });
+    const nu = tmp(); fs.cpSync('apps/notes', nu, { recursive: true });
+    fs.writeFileSync(path.join(nu, 'manifest.json'), JSON.stringify({ id: 'stick-manager', name: 'Stick Manager', version: '1.5.0', entry: 'index.html', replaces: ['drive'] }));
+    const rep = await installPackage(sfs, packDir(nu).bytes, { unzipSync });
+    assert.deepEqual(rep.removed, ['drive']);
+    assert.ok(!fs.existsSync(path.join(mock.root, 'stickos/apps/drive')) && !fs.existsSync(path.join(mock.root, 'stickos/appdata/drive')));
+    assert.deepEqual((await loadRegistry(sfs)).apps.map((x) => x.id), ['stick-manager']); ok('replacing app removes the old app, its data and its registry entry');
+    await uninstallApp(sfs, 'stick-manager', { keepData: false });
     return sfs;
   } finally { await mock.close(); }
 }

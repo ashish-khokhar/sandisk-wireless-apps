@@ -103,12 +103,15 @@ $('back').onclick = () => {
   if (firstEntry) { firstEntry = false; setHash(null, '', false); closeApp(); } else history.back();
 };
 addEventListener('popstate', () => {
-  const { id, at } = appFromHash(); const a = id && reg.apps.find((x) => x.id === id);
+  const { id, at } = appFromHash(); const a = id && findApp(id);
   if (a) { if (openId !== id) openApp(a, { push: false, at }); firstEntry = false; } else if (!$('frame').hidden) closeApp();
 });
+// links to an app that has since been replaced (e.g. #app=drive) open its successor
+const findApp = (id) => reg.apps.find((x) => x.id === id) || reg.apps.find((x) => (x.replaces || []).includes(id));
 function reopenFromHash() {
   const { id, at } = appFromHash(); if (!id) return;
-  const a = reg.apps.find((x) => x.id === id);
+  // links to an app that has since been replaced (e.g. #app=drive) open its successor
+  const a = findApp(id);
   if (a) openApp(a, { push: false, at }); else setHash(null, '', false);
 }
 
@@ -145,7 +148,7 @@ async function runInstall(bytes) {
       unzipSync,
       onProgress: (d, t, l) => { $('bar2').max = t; $('bar2').value = d; $('plabel').textContent = `${d}/${t} ${l}`; },
     });
-    say(`${r.upgraded ? 'Upgraded' : 'Installed'} ${r.manifest.name} ${r.manifest.version}`, 'ok');
+    say(`${r.upgraded ? 'Upgraded' : 'Installed'} ${r.manifest.name} ${r.manifest.version}` + (r.removed?.length ? ` and removed ${r.removed.join(', ')}, which it replaces` : ''), 'ok');
     await refresh();
   } catch (e) { say(e.message, 'err'); }
   $('progress').hidden = true;
@@ -167,7 +170,8 @@ $('catLoad').onclick = async () => {
       const d = document.createElement('div');
       d.innerHTML = '<b></b><small></small>'; d.firstChild.textContent = `${a.name} ${a.version}`; d.lastChild.textContent = a.description || '';
       const b = document.createElement('button');
-      b.textContent = !have ? 'Install' : cmpVer(a.version, have.version) > 0 ? 'Update' : 'Reinstall';
+      const replaces = !have && (a.replaces || []).some((id) => reg.apps.some((x) => x.id === id));
+      b.textContent = replaces ? 'Install (replaces old app)' : !have ? 'Install' : cmpVer(a.version, have.version) > 0 ? 'Update' : 'Reinstall';
       b.type = 'button';
       b.onclick = async () => {
         say('Downloading\u2026');
@@ -229,14 +233,17 @@ async function checkUpdates(manual) {
   let got; try { got = await fetchCatalog(); } catch (e) { if (manual) { box.textContent = `Could not reach the catalog: ${e.message}. Your phone needs internet: use the stick over your home Wi-Fi, or turn on its pass-through. Without internet, use + Install \u2192 Update StickOS \u2192 Update from a file.`; } return; }
   store.set('stickos.lastCheck', String(Date.now()));
   const { cat, base } = got;
-  const upd = (cat.apps || []).filter((a) => { const h = reg.apps.find((x) => x.id === a.id); return h && cmpVer(a.version, h.version) > 0; });
-  const fresh = (cat.apps || []).filter((a) => !reg.apps.some((x) => x.id === a.id));
+  const installed = (id) => reg.apps.find((x) => x.id === id);
+  // an app that replaces an installed one (e.g. Stick Manager replacing Drive) counts as an update of it
+  const replacing = (a) => !installed(a.id) && (a.replaces || []).map(installed).filter(Boolean);
+  const upd = (cat.apps || []).filter((a) => { const h = installed(a.id); return (h && cmpVer(a.version, h.version) > 0) || replacing(a).length; });
+  const fresh = (cat.apps || []).filter((a) => !installed(a.id) && !replacing(a).length);
   const coreNew = cat.core && cmpVer(cat.core.version, CORE_VERSION) > 0;
   box.textContent = '';
   if (!upd.length && !coreNew && !fresh.length) { if (manual) { box.hidden = false; box.textContent = 'Everything is up to date (StickOS ' + CORE_VERSION + ').'; } else box.hidden = true; return; }
   box.hidden = false;
   const parts = [];
-  if (upd.length || coreNew) parts.push('Updates: ' + [...upd.map((a) => `${a.name} ${a.version}`), ...(coreNew ? ['StickOS ' + cat.core.version] : [])].join(', '));
+  if (upd.length || coreNew) parts.push('Updates: ' + [...upd.map((a) => { const r = replacing(a); return `${a.name} ${a.version}` + (r && r.length ? ` (replaces the old \u201C${r.map((x) => x.id).join('\u201D, \u201C')}\u201D app)` : ''); }), ...(coreNew ? ['StickOS ' + cat.core.version] : [])].join(', '));
   if (fresh.length) parts.push('New: ' + fresh.map((a) => a.name).join(', '));
   const msg = Object.assign(document.createElement('span'), { textContent: parts.join('. ') });
   box.append(msg);
@@ -245,7 +252,7 @@ async function checkUpdates(manual) {
     go.onclick = async () => {
       go.disabled = true;
       try {
-        for (const a of upd) { msg.textContent = `Updating ${a.name}\u2026`; const r = await installPackage(fs, await download(a, base), { unzipSync }); await refreshCaches((r.expected || []).map((x) => x.path)); }
+        for (const a of upd) { msg.textContent = `Updating ${a.name}\u2026`; const r = await installPackage(fs, await download(a, base), { unzipSync }); await refreshCaches((r.expected || []).map((x) => x.path)); if (r.removed?.length) store.set('stickos.lastCheck', '0'); }
         if (coreNew) {
           msg.textContent = 'Downloading StickOS\u2026';
           await applyCore(await download(cat.core, base), (t) => { msg.textContent = t; }); return;

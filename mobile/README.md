@@ -18,6 +18,11 @@ When you open the app:
      mobile data for everything else. Android remembers your approval, so later joins usually need no tap at all.
    - **iPhone:** iOS asks "Join <stick>?" once. The phone leaves the stick's Wi-Fi again when you close the app.
 
+**Web login.** If you turned on the stick's web login (Stick Manager → Device → Web login), the stick asks for it when
+it's reached through your home network. The app asks you once, keeps it encrypted on the phone and logs in for you
+from then on. Until you save one it tries user "owner" with the stick's Wi-Fi password, which is what the old SanDisk
+app set up. You can change it under Settings in the app.
+
 If the stick disappears (Wi-Fi drops, you walk out of range), the app notices and reconnects.
 
 ## Why it's safer than opening StickOS in a browser

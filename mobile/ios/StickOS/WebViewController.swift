@@ -33,6 +33,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         }
         link = StickLink(server: server)
         server.onUpstreamFailed = { [weak self] _ in Task { @MainActor in self?.link.verifySoon(reason: "The stick stopped answering.") } }
+        server.onLoginRequired = { [weak self] realm in Task { @MainActor in self?.link.loginRequired(realm) } }
         link.onState = { [weak self] json in self?.event("state", json); self?.refreshShim() }
 
         let cfg = WKWebViewConfiguration()
@@ -77,7 +78,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
             getState: function(){ return JSON.stringify(cache.state); }, appInfo: function(){ return JSON.stringify(cache.info); },
             search: function(a){ post('search', [!!a]); }, join: function(p){ post('join', [p || '']); }, cancel: function(){ post('cancel'); },
             setup: function(s, p){ post('setup', [s || '', p || '']); }, saveWifi: function(s, p, c){ post('saveWifi', [s || '', p || '', !!c]); },
-            setPassword: function(p){ post('setPassword', [p || '']); }, setAllowThirdParty: function(b){ post('setAllowThirdParty', [!!b]); },
+            setPassword: function(p){ post('setPassword', [p || '']); }, saveWebLogin: function(u, p){ post('saveWebLogin', [u || 'owner', p || '']); }, setAllowThirdParty: function(b){ post('setAllowThirdParty', [!!b]); },
             forget: function(){ post('forget'); }, checkUpdates: function(){ post('checkUpdates'); }, installUpdate: function(w){ post('installUpdate', [w]); },
             openExternal: function(u){ post('openExternal', [u]); }, toast: function(t){ post('toast', [t]); }, saveFile: function(){ }
           };
@@ -100,6 +101,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         case "setup": link.setup(ssid: s(0), password: s(1))
         case "saveWifi": link.saveWifi(ssid: s(0), password: s(1), changePassword: b(2))
         case "setPassword": link.setPassword(s(0))
+        case "saveWebLogin": link.saveWebLogin(user: s(0), password: s(1))
         case "setAllowThirdParty": link.setAllowThirdParty(b(0))
         case "forget": link.forget()
         case "checkUpdates": Task { let r = await updater.check(); event("updates", r) }

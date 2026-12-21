@@ -90,7 +90,10 @@ public class MainActivity extends Activity {
                 @Override public boolean isTrustedApp(String id) { return updater.isTrusted(id); }
                 @Override public boolean allowThirdParty() { return link != null && link.allowThirdParty(); }
             },
-            why -> { if (link != null) link.onUpstreamFailed(why); }, getCacheDir());
+            new StickServer.Listener() {
+                @Override public void onUpstreamFailed(String why) { if (link != null) link.onUpstreamFailed(why); }
+                @Override public void onLoginRequired(String realm) { if (link != null) link.onLoginRequired(realm); }
+            }, getCacheDir());
         try {
             server.start(PORTS);
         } catch (IOException e) {

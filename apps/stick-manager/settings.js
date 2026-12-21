@@ -59,7 +59,7 @@ export const wpaKey = (passphrase, ssid) => pbkdf2(sha1, utf8(passphrase), utf8(
 /** What the stick shows as <wpapsk> for a passphrase. */
 export const wpaCheck = (passphrase, ssid) => hex(md5(wpaKey(passphrase, ssid)));
 /** What the stick shows as <authhash> (its web login, user "owner") for a password. */
-export const authHash = (password, ssid) => hex(md5(utf8(`owner:${ssid}:${password}`)));
+export const authHash = (password, ssid, user = 'owner') => hex(md5(utf8(`${user}:${ssid}:${password}`)));
 /** The app's own rule for WPA passphrases: 8 to 63 printable ASCII characters. */
 export const validWpaPassphrase = (p) => /^[\x20-\x7e]{8,63}$/.test(p);
 
@@ -146,7 +146,7 @@ export function checkPasswords(st, password) {
   const ssid = st.get('ssid'), wpapsk = st.get('wpapsk'), ah = st.get('authhash');
   return {
     wifi: wpapsk && /^[0-9a-f]{32}$/i.test(wpapsk) ? wpaCheck(password, ssid) === wpapsk.toLowerCase() : null,
-    web: ah && /^[0-9a-f]{32}$/i.test(ah) ? authHash(password, ssid) === ah.toLowerCase() : null,
+    web: ah && /^[0-9a-f]{32}$/i.test(ah) ? authHash(password, ssid, st.get('authowner') || 'owner') === ah.toLowerCase() : null,
   };
 }
 
@@ -155,10 +155,21 @@ export function setWifiPassword(st, password) {
   if (!validWpaPassphrase(password)) throw new Error('The password must be 8 to 63 characters (letters, digits, symbols, spaces).');
   const ssid = st.get('ssid');
   const f = { security: 'wpa', password: wpaKey(password, ssid), restart: 'allowed' };
-  // the old app kept the web login (user "owner") on the same password; do the same when it's switched on
-  if (st.get('auth') === 'all') Object.assign(f, { auth: 'all', authowner: 'owner', authhash: authHash(password, ssid) });
   return form(f, 'Setting the Wi-Fi password');
 }
+
+/**
+ * The stick's web login: an HTTP Digest login (realm = the stick's Wi-Fi name) that the stick asks for when it is
+ * reached through the home network. It is not asked on the stick's own Wi-Fi, so it can always be fixed from there.
+ * The stick only stores MD5(user:realm:password).
+ */
+export const validWebUser = (u) => /^[A-Za-z0-9._-]{1,32}$/.test(u);
+export function setWebLogin(st, user, password) {
+  if (!validWebUser(user)) throw new Error('The user name is 1 to 32 letters, digits, dots, dashes or underscores.');
+  if (!/^[\x20-\x7e]{1,63}$/.test(password)) throw new Error('The password is 1 to 63 characters: letters, digits, symbols or spaces.');
+  return form({ auth: 'all', authowner: user, authhash: authHash(password, st.get('ssid'), user), restart: 'allowed' }, 'Setting the web login');
+}
+export const removeWebLogin = () => form({ auth: 'none', restart: 'allowed' }, 'Turning the web login off');
 export const removeWifiPassword = () => form({ security: 'none', restart: 'allowed' }, 'Removing the Wi-Fi password');
 
 /**
@@ -175,8 +186,9 @@ export function setWifiName(st, newSsid, password) {
     if (secured && ok.wifi !== true) throw new Error('That isn\u2019t the stick\u2019s current Wi-Fi password, so it can\u2019t be carried over to the new name. Nothing was changed.');
     if (secured) Object.assign(f, { security: 'wpa', password: wpaKey(password, newSsid) });
     if (webAuth) {
-      if (ok.web !== true) throw new Error('The stick\u2019s web login uses a different password than its Wi-Fi, so renaming here would break it. Nothing was changed.');
-      Object.assign(f, { auth: 'all', authowner: 'owner', authhash: authHash(password, newSsid) });
+      if (ok.web !== true) throw new Error('The web login is tied to the Wi-Fi name too, and its password is different from the Wi-Fi password you typed. Turn the web login off first (and back on after renaming), or use the same password for both. Nothing was changed.');
+      const user = st.get('authowner') || 'owner';
+      Object.assign(f, { auth: 'all', authowner: user, authhash: authHash(password, newSsid, user) });
     }
   }
   return form(f, 'Renaming the Wi-Fi');

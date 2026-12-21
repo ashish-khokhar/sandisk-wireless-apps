@@ -18,7 +18,7 @@ for (const d of fs.readdirSync(staged.apps, { withFileTypes: true }).filter((e) 
   fs.writeFileSync(path.join(out, file), bytes);
   apps.push({
     id: manifest.id, name: manifest.name, version: manifest.version, description: manifest.description || '',
-    permissions: manifest.permissions || [], file, size: bytes.length,
+    permissions: manifest.permissions || [], ...(manifest.replaces?.length ? { replaces: manifest.replaces } : {}), file, size: bytes.length,
     sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
   });
 }

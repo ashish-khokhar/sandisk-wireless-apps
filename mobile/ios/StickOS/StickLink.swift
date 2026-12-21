@@ -28,6 +28,7 @@ final class StickLink {
         m.pathUpdateHandler = { [weak self] _ in Task { @MainActor in self?.verifySoon(reason: "The phone changed Wi-Fi networks.") } }
         m.start(queue: DispatchQueue(label: "stickos.path"))
         monitor = m
+        applyCredentials()
     }
 
     var isConnected: Bool { phase == "connected" }
@@ -47,13 +48,31 @@ final class StickLink {
         emit()
     }
 
-    func setPassword(_ pw: String) { Keychain.set("wifi", pw); emit() }
+    func setPassword(_ pw: String) { Keychain.set("wifi", pw); applyCredentials(); emit() }
+
+    // The stick's web login (HTTP Digest), asked for when it is reached through the home network. Until one is saved
+    // we try the stick's Wi-Fi password with user "owner", which is what the old SanDisk app set up.
+    private var webUser: String { Keychain.get("webUser") ?? "owner" }
+    private var webPass: String? { Keychain.get("webPass") ?? Keychain.get("wifi") }
+    private func applyCredentials() { server.credentials = webPass.map { (webUser, $0) } }
+    func saveWebLogin(user: String, password: String) {
+        Keychain.set("webUser", user.trimmingCharacters(in: .whitespaces).isEmpty ? nil : user)
+        Keychain.set("webPass", password)
+        applyCredentials()
+        search(autoJoin: true)
+    }
+    func loginRequired(_ realm: String) {
+        guard isConnected else { return }
+        message = "The stick asked for its web login. Enter the user name and password set in Stick Manager \u{2192} Device \u{2192} Web login."
+        setPhase("needsLogin")
+    }
 
     func forget() {
         gen += 1
         if let s = d.string(forKey: "stick.ssid") { NEHotspotConfigurationManager.shared.removeConfiguration(forSSID: s) }
         for k in ["stick.setup", "stick.mac", "stick.ssid", "stick.homeIp", "stick.allowThird"] { d.removeObject(forKey: k) }
         Keychain.clear()
+        server.credentials = nil
         server.upstream = nil
         info = nil; via = nil; host = nil; message = nil
         setPhase("idle")
@@ -86,25 +105,25 @@ final class StickLink {
         let mac = d.string(forKey: "stick.mac")
 
         step("Checking the stick's own Wi-Fi")
-        if let i = await StickProbe.probe(Self.gateway), matches(i, mac) { mark("done"); connected(g, Self.gateway, "stick", i); return }
+        if let i = await StickProbe.probe(Self.gateway, user: webUser, password: webPass), matches(i, mac) { mark("done"); connected(g, Self.gateway, "stick", i); return }
         mark("fail")
         guard g == gen else { return }
 
         if let last = d.string(forKey: "stick.homeIp") {
             step("Trying its last home address \(last)")
-            if let i = await StickProbe.probe(last), matches(i, mac) { mark("done"); connected(g, last, "home", i); return }
+            if let i = await StickProbe.probe(last, user: webUser, password: webPass), matches(i, mac) { mark("done"); connected(g, last, "home", i); return }
             mark("fail")
         }
         guard g == gen else { return }
         step("Looking for it on your home Wi-Fi")
         for h in await Bonjour.find(timeout: 4) {
             guard g == gen else { return }
-            if let i = await StickProbe.probe(h), matches(i, mac) { mark("done"); connected(g, h, "home", i); return }
+            if let i = await StickProbe.probe(h, user: webUser, password: webPass), matches(i, mac) { mark("done"); connected(g, h, "home", i); return }
         }
         mark("fail")
         if let own = Self.wifiAddress() {
             step("Checking every address on \(own.split(separator: ".").prefix(3).joined(separator: ".")).x")
-            if let i = await StickProbe.scanSubnet(ownIp: own, wantMac: mac) { guard g == gen else { return }; mark("done"); connected(g, i.host, "home", i); return }
+            if let i = await StickProbe.scanSubnet(ownIp: own, user: webUser, password: webPass, accept: { [ssid = d.string(forKey: "stick.ssid")] x in StickLink.match(x, mac, ssid) }) { guard g == gen else { return }; mark("done"); connected(g, i.host, "home", i); return }
             mark("fail")
         }
         guard g == gen else { return }
@@ -135,7 +154,7 @@ final class StickLink {
         }
         for _ in 0..<10 {
             guard g == gen else { return }
-            if let i = await StickProbe.probe(Self.gateway) {
+            if let i = await StickProbe.probe(Self.gateway, user: webUser, password: webPass) {
                 if let p = pwOverride { Keychain.set("wifi", p) }
                 mark("done"); connected(g, Self.gateway, "stick", i); return
             }
@@ -153,8 +172,12 @@ final class StickLink {
         server.upstream = h
         d.set(true, forKey: "stick.setup")
         if let m = i.mac { d.set(m, forKey: "stick.mac") }
-        if let s = i.ssid { d.set(s, forKey: "stick.ssid") }   // learn its Wi-Fi name for next time
+        if let s = i.ssid, !i.needsLogin { d.set(s, forKey: "stick.ssid") }   // learn its Wi-Fi name for next time
         if how == "home" { d.set(h, forKey: "stick.homeIp") } else if let hi = i.homeIp { d.set(hi, forKey: "stick.homeIp") }
+        if i.needsLogin {
+            message = "Found your stick on the home network, but it asks for its web login. Enter the user name and password set in Stick Manager \u{2192} Device \u{2192} Web login."
+            setPhase("needsLogin"); return
+        }
         setPhase("connected")
     }
 
@@ -171,12 +194,17 @@ final class StickLink {
         guard isConnected, Date().timeIntervalSince(lastFailCheck) > 5, let h = host else { return }
         lastFailCheck = Date()
         Task {
-            for _ in 0..<3 { if await StickProbe.probe(h) != nil { return }; try? await Task.sleep(nanoseconds: 800_000_000) }
+            for _ in 0..<3 { if await StickProbe.probe(h, user: webUser, password: webPass) != nil { return }; try? await Task.sleep(nanoseconds: 800_000_000) }
             self.lost(reason)
         }
     }
 
-    private func matches(_ i: StickInfo, _ mac: String?) -> Bool { mac == nil || mac!.caseInsensitiveCompare(i.mac ?? "") == .orderedSame }
+    /// Our stick? By MAC once known; a stick that only showed its login prompt is matched by its realm (its Wi-Fi name).
+    private func matches(_ i: StickInfo, _ mac: String?) -> Bool { Self.match(i, mac, d.string(forKey: "stick.ssid")) }
+    nonisolated private static func match(_ i: StickInfo, _ mac: String?, _ ssid: String?) -> Bool {
+        if i.needsLogin { return ssid != nil && ssid == i.ssid }
+        return mac == nil || mac!.caseInsensitiveCompare(i.mac ?? "") == .orderedSame
+    }
 
     // MARK: - state for the web pages
 
@@ -191,7 +219,8 @@ final class StickLink {
         if let i = info, let data = try? JSONEncoder().encode(i), let obj = try? JSONSerialization.jsonObject(with: data) { o["stick"] = obj } else { o["stick"] = NSNull() }
         if d.bool(forKey: "stick.setup") {
             o["saved"] = ["mac": Self.orNull(d.string(forKey: "stick.mac")), "ssid": Self.orNull(d.string(forKey: "stick.ssid")),
-                          "homeIp": Self.orNull(d.string(forKey: "stick.homeIp")), "hasPassword": Keychain.get("wifi") != nil] as [String: Any]
+                          "homeIp": Self.orNull(d.string(forKey: "stick.homeIp")), "hasPassword": Keychain.get("wifi") != nil,
+                          "webUser": webUser, "hasWebPassword": Keychain.get("webPass") != nil] as [String: Any]
         } else { o["saved"] = NSNull() }
         o["needSsid"] = (d.string(forKey: "stick.ssid") ?? "").isEmpty
         let data = (try? JSONSerialization.data(withJSONObject: o)) ?? Data("{}".utf8)

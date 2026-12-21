@@ -1,10 +1,10 @@
-// Drive's pure helpers: EXIF thumbnail extraction and ID3 tags. (The UI is exercised in a real browser, see README.)
+// Stick Manager's pure helpers: EXIF thumbnail extraction and ID3 tags. (The UI is exercised in a real browser, see README.)
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 globalThis.DOMParser ??= class {};
-import { exifThumb } from '../apps/drive/exif.js';
-import { parseID3 } from '../apps/drive/id3.js';
-import { formEncode, wpaKey, wpaCheck, authHash, validWpaPassphrase } from '../apps/drive/settings.js';
+import { exifThumb } from '../apps/stick-manager/exif.js';
+import { parseID3 } from '../apps/stick-manager/id3.js';
+import { formEncode, wpaKey, wpaCheck, authHash, validWpaPassphrase } from '../apps/stick-manager/settings.js';
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
 // a minimal JPEG: SOI, APP1(Exif, little-endian TIFF, IFD0 empty, IFD1 -> thumbnail), then image data
@@ -37,4 +37,4 @@ ok(Buffer.from(wpaKey('password', 'IEEE')).toString('hex') === 'f42c6fc52df0ebef
 ok(wpaCheck('password', 'IEEE') === crypto.createHash('md5').update(Buffer.from('f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e', 'hex')).digest('hex'), 'wpapsk check value = MD5 of the key');
 ok(authHash('secret', 'Stick') === crypto.createHash('md5').update('owner:Stick:secret').digest('hex'), 'web login hash');
 ok(validWpaPassphrase('12345678') && !validWpaPassphrase('1234567') && !validWpaPassphrase('x'.repeat(64)) && !validWpaPassphrase('pässword'), 'WPA passphrase rules');
-console.log(`drive helpers: ${n} checks passed`);
+console.log(`stick manager helpers: ${n} checks passed`);

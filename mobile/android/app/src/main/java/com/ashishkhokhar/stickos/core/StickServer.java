@@ -46,6 +46,8 @@ public final class StickServer {
     public interface Listener {
         /** The stick stopped answering: the app should look for it again. */
         void onUpstreamFailed(String why);
+        /** The stick asked for its web login and we have none, or the wrong one. */
+        default void onLoginRequired(String realm) { }
     }
 
     private static final class Upstream {
@@ -59,6 +61,8 @@ public final class StickServer {
     private final Listener listener;
     private final File tmpDir;
     private volatile Upstream upstream;
+    private volatile String webUser, webPass;            // the stick's web login (asked for through the home network)
+    private volatile Digest.Challenge challenge;         // last challenge seen, reused so most requests need one round trip
     private ServerSocket server;
     private ExecutorService pool;
     private int port;
@@ -103,6 +107,8 @@ public final class StickServer {
     /** Point data requests at a stick (host on a given network), or null when there is no stick. */
     public void setUpstream(Dialer dialer, String host, int port) { upstream = dialer == null ? null : new Upstream(dialer, host, port); }
     public boolean hasUpstream() { return upstream != null; }
+    /** User and password for the stick's web login; null to clear. */
+    public void setCredentials(String user, String password) { webUser = user; webPass = password; challenge = null; }
 
     // ------------------------------------------------------------------ request handling
     private static final class Req {
@@ -195,8 +201,11 @@ public final class StickServer {
     private void forward(Req r, BufferedInputStream in, OutputStream out) throws IOException {
         Upstream up = upstream;
         if (up == null) { write(out, 503, "Service Unavailable", new String[][]{{"Content-Type", "application/json"}, {"X-StickOS", "offline"}}, "{\"error\":\"not connected to the stick\"}".getBytes(StandardCharsets.UTF_8), false); return; }
+        String user = webUser, pass = webPass;
+        boolean canLogin = user != null && pass != null;
 
-        // Request body: pass a Content-Length body straight through; a chunked one is buffered first (the stick wants a length).
+        // Request body. A chunked body is always spooled (the stick wants a length). With a web login in play the body
+        // is spooled too, so it can be sent again after a login challenge. Otherwise it streams straight through.
         long len = -1; File spool = null;
         String te = r.header("Transfer-Encoding");
         if (te != null && te.toLowerCase(Locale.ROOT).contains("chunked")) {
@@ -204,56 +213,76 @@ public final class StickServer {
             try (OutputStream so = new FileOutputStream(spool)) { len = dechunk(in, so); }
         } else if (r.header("Content-Length") != null) {
             len = Long.parseLong(r.header("Content-Length").trim());
+            if (canLogin && len > 0) {
+                spool = File.createTempFile("upload", ".bin", tmpDir);
+                try (OutputStream so = new FileOutputStream(spool)) { copy(in, so, len); }
+            }
         }
 
         boolean slot = false;
         try {
             upstreamSlots.acquireUninterruptibly(); slot = true;
-            Socket s;
-            try { s = up.dialer.dial(up.host, up.port, 6000); }
-            catch (IOException e) {
-                listener.onUpstreamFailed("can't reach the stick at " + up.host + ": " + e.getMessage());
-                write(out, 502, "Bad Gateway", new String[][]{{"Content-Type", "application/json"}, {"X-StickOS", "offline"}}, "{\"error\":\"the stick is not answering\"}".getBytes(StandardCharsets.UTF_8), false);
-                return;
-            }
-            try (Socket stick = s) {
-                stick.setSoTimeout(120_000);
-                OutputStream so = new BufferedOutputStream(stick.getOutputStream(), 64 * 1024);
-                StringBuilder h = new StringBuilder();
-                h.append(r.method).append(' ').append(r.target).append(" HTTP/1.1\r\n");
-                h.append("Host: ").append(up.host).append("\r\n");
-                for (String[] hd : r.headers) {
-                    String n = hd[0].toLowerCase(Locale.ROOT);
-                    if (n.equals("host") || n.equals("cookie") || n.equals("connection") || n.equals("keep-alive") || n.equals("origin") || n.equals("referer")
-                        || n.equals("transfer-encoding") || n.equals("content-length") || n.equals("upgrade") || n.equals("te") || n.startsWith("proxy-")
-                        || n.startsWith("sec-") || n.equals("x-requested-with")) continue;
-                    if (n.equals("destination")) { h.append("Destination: ").append(rewriteDestination(hd[1], up)).append("\r\n"); continue; }
-                    h.append(hd[0]).append(": ").append(hd[1]).append("\r\n");
+            for (int attempt = 0; ; attempt++) {
+                Socket s;
+                try { s = up.dialer.dial(up.host, up.port, 6000); }
+                catch (IOException e) {
+                    listener.onUpstreamFailed("can't reach the stick at " + up.host + ": " + e.getMessage());
+                    write(out, 502, "Bad Gateway", new String[][]{{"Content-Type", "application/json"}, {"X-StickOS", "offline"}}, "{\"error\":\"the stick is not answering\"}".getBytes(StandardCharsets.UTF_8), false);
+                    return;
                 }
-                if (len >= 0) h.append("Content-Length: ").append(len).append("\r\n");
-                h.append("Connection: close\r\n\r\n");
-                so.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
-                if (spool != null) { try (InputStream fi = new FileInputStream(spool)) { copy(fi, so, -1); } }
-                else if (len > 0) copy(in, so, len);
-                so.flush();
+                try (Socket stick = s) {
+                    stick.setSoTimeout(120_000);
+                    OutputStream so = new BufferedOutputStream(stick.getOutputStream(), 64 * 1024);
+                    StringBuilder h = new StringBuilder();
+                    h.append(r.method).append(' ').append(r.target).append(" HTTP/1.1\r\n");
+                    h.append("Host: ").append(up.host).append("\r\n");
+                    for (String[] hd : r.headers) {
+                        String n = hd[0].toLowerCase(Locale.ROOT);
+                        if (n.equals("host") || n.equals("cookie") || n.equals("connection") || n.equals("keep-alive") || n.equals("origin") || n.equals("referer")
+                            || n.equals("transfer-encoding") || n.equals("content-length") || n.equals("upgrade") || n.equals("te") || n.startsWith("proxy-")
+                            || n.startsWith("sec-") || n.equals("x-requested-with") || n.equals("authorization")) continue;
+                        if (n.equals("destination")) { h.append("Destination: ").append(rewriteDestination(hd[1], up)).append("\r\n"); continue; }
+                        h.append(hd[0]).append(": ").append(hd[1]).append("\r\n");
+                    }
+                    Digest.Challenge ch = challenge;
+                    if (canLogin && ch != null) h.append("Authorization: ").append(Digest.authorization(ch, r.method, r.target, user, pass)).append("\r\n");
+                    if (len >= 0) h.append("Content-Length: ").append(len).append("\r\n");
+                    h.append("Connection: close\r\n\r\n");
+                    so.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
+                    if (spool != null) { try (InputStream fi = new FileInputStream(spool)) { copy(fi, so, -1); } }
+                    else if (len > 0) copy(in, so, len);
+                    so.flush();
 
-                // Response: pass status, headers and body through untouched.
-                InputStream si = new BufferedInputStream(stick.getInputStream(), 64 * 1024);
-                byte[] head = readHead(si);
-                if (head == null) throw new IOException("empty answer from the stick");
-                String hs = new String(head, StandardCharsets.ISO_8859_1);
-                out.write(head);
-                int status = parseStatus(hs);
-                long rlen = headerLong(hs, "content-length");
-                boolean noBody = r.method.equals("HEAD") || status == 204 || status == 304 || (status >= 100 && status < 200);
-                if (!noBody) copy(si, out, rlen); // -1 = until the stick closes the connection
-                out.flush();
+                    InputStream si = new BufferedInputStream(stick.getInputStream(), 64 * 1024);
+                    byte[] head = readHead(si);
+                    if (head == null) throw new IOException("empty answer from the stick");
+                    String hs = new String(head, StandardCharsets.ISO_8859_1);
+                    int status = parseStatus(hs);
+                    if (status == 401) {
+                        Digest.Challenge fresh = Digest.parse(headerValue(hs, "www-authenticate"));
+                        boolean bodyReplayable = spool != null || len <= 0;
+                        if (fresh != null && canLogin && attempt == 0 && bodyReplayable) { challenge = fresh; continue; } // log in and send again
+                        listener.onLoginRequired(fresh != null ? fresh.realm : "");
+                    }
+                    // pass status, headers and body through untouched
+                    out.write(head);
+                    long rlen = headerLong(hs, "content-length");
+                    boolean noBody = r.method.equals("HEAD") || status == 204 || status == 304 || (status >= 100 && status < 200);
+                    if (!noBody) copy(si, out, rlen); // -1 = until the stick closes the connection
+                    out.flush();
+                    return;
+                }
             }
         } finally {
             if (slot) upstreamSlots.release();
             if (spool != null) //noinspection ResultOfMethodCallIgnored
                 spool.delete();
         }
+    }
+
+    private static String headerValue(String head, String name) {
+        for (String l : head.split("\r\n")) { int c = l.indexOf(':'); if (c > 0 && l.substring(0, c).trim().equalsIgnoreCase(name)) return l.substring(c + 1).trim(); }
+        return null;
     }
 
     /** MOVE's Destination header names our origin; the stick expects its own. */

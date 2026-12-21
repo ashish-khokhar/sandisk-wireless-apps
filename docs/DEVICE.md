@@ -103,7 +103,7 @@ Captured from an SDWS4 on firmware 4.1.0 (2050):
 |---|---|
 | `ssid=<name>` | Rename the Wi-Fi (restart) |
 | `security=wpa&password=<32-byte key>` / `security=wep&password=<key bytes>` / `security=none` | Own Wi-Fi password (the old app also re-sent `auth`/`authhash` to keep the web login on the same password) |
-| `auth=all&authowner=owner&authhash=<HA1>` / `auth=none` | Web password (Digest). **Not in Stick Manager yet**, because I can't confirm the realm the hash uses |
+| `auth=all&authowner=<user>&authhash=<HA1>` / `auth=none` | Web login (HTTP Digest). HA1 = MD5(`user:SSID:password`): the realm is the stick's Wi-Fi name, so renaming the Wi-Fi has to re-send it. Asked for only through the home network, never on the stick's own Wi-Fi |
 | `timeout=<minutes>` | Power-save timer |
 | `channel=<n>` | Wi-Fi channel |
 | `ap=true\|false` | Own Wi-Fi on/off. Stick Manager only allows "off" while the home network is connected |

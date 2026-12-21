@@ -21,6 +21,7 @@ final class NativeBridge {
     @JavascriptInterface public void setup(String ssid, String password) { app.link.setup(ssid, password); }
     @JavascriptInterface public void saveWifi(String ssid, String password, boolean changePassword) { app.link.saveWifi(ssid, password, changePassword); }
     @JavascriptInterface public void setPassword(String password) { app.link.setPassword(password); }
+    @JavascriptInterface public void saveWebLogin(String user, String password) { app.link.saveWebLogin(user, password); }
     @JavascriptInterface public void setAllowThirdParty(boolean allow) { app.link.setAllowThirdParty(allow); }
     @JavascriptInterface public void forget() { app.link.forget(); }
 

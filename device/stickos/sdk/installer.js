@@ -126,6 +126,7 @@ export async function installPackage(fs, bytes, { unzipSync, onProgress = () => 
   const entry = {
     id: manifest.id, name: manifest.name, version: manifest.version, entry: manifest.entry,
     icon: manifest.icon || null, description: manifest.description || '', permissions: manifest.permissions || [],
+    ...(Array.isArray(manifest.replaces) && manifest.replaces.length ? { replaces: manifest.replaces } : {}),
     installedAt: new Date().toISOString(),
   };
   const fresh = await loadRegistry(fs); // re-read: someone else may have installed meanwhile
@@ -135,7 +136,16 @@ export async function installPackage(fs, bytes, { unzipSync, onProgress = () => 
   await verifyAndRepair(fs, expected, { onLog: (m) => onProgress(done, names.length, m) });
   const back = await loadRegistry(fs);
   if (!back.apps.some((a) => a.id === entry.id)) await saveRegistry(fs, fresh);
-  return { manifest, upgraded: !!cur, from: cur?.version, expected };
+  // An app that took over from another one (manifest "replaces": ["old-id"]) removes the old app and its data,
+  // only now that the new one is fully installed.
+  const removed = [];
+  for (const old of Array.isArray(manifest.replaces) ? manifest.replaces : []) {
+    if (old === manifest.id || !ID_RE.test(old) || !back.apps.concat(fresh.apps).some((a) => a.id === old)) continue;
+    onProgress(done, names.length, 'removing ' + old);
+    await uninstallApp(fs, old, { keepData: false });
+    removed.push(old);
+  }
+  return { manifest, upgraded: !!cur, from: cur?.version, expected, removed };
 }
 
 export async function uninstallApp(fs, id, { keepData = true } = {}) {

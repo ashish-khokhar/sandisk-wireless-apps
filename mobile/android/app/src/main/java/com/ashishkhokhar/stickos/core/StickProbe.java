@@ -21,29 +21,40 @@ public final class StickProbe {
 
     /** What a stick said about itself. */
     public static final class Info {
-        public String host;      // address we reached it at
-        public String mac;       // <serial> is really the MAC address
-        public String ssid;      // its own Wi-Fi name
+        public String host;        // address we reached it at
+        public String mac;         // <serial> is really the MAC address
+        public String ssid;        // its own Wi-Fi name
         public String model;
         public String firmware;
-        public String homeIp;    // address on the home network, if it has joined one
+        public String homeIp;      // address on the home network, if it has joined one
         public String homeStatus;
         public boolean homeEnabled;
-        public String security;  // own Wi-Fi security: none / wpa / wep
+        public String security;    // own Wi-Fi security: none / wpa / wep
+        public boolean needsLogin; // answered 401: its web login is on, and we have no (or the wrong) user/password
 
         public String toJson() {
             return "{" + Json.kv("host", host) + "," + Json.kv("mac", mac) + "," + Json.kv("ssid", ssid) + "," + Json.kv("model", model) + ","
                 + Json.kv("firmware", firmware) + "," + Json.kv("homeIp", homeIp) + "," + Json.kv("homeStatus", homeStatus) + ","
-                + "\"homeEnabled\":" + homeEnabled + "," + Json.kv("security", security) + "}";
+                + "\"homeEnabled\":" + homeEnabled + ",\"needsLogin\":" + needsLogin + "," + Json.kv("security", security) + "}";
         }
     }
 
-    /** Minimal GET over a given network. Returns the body, or null on any error / non-200. */
-    public static byte[] get(Dialer dialer, String host, String path, int timeoutMs, int maxBytes) {
+    /** One HTTP answer. */
+    public static final class Resp {
+        public int status; public String head; public byte[] body;
+        public String header(String name) {
+            for (String l : head.split("\r\n")) { int c = l.indexOf(':'); if (c > 0 && l.substring(0, c).trim().equalsIgnoreCase(name)) return l.substring(c + 1).trim(); }
+            return null;
+        }
+    }
+
+    /** Minimal GET over a given network, optionally with an Authorization header. Null on network errors. */
+    public static Resp request(Dialer dialer, String host, String path, int timeoutMs, int maxBytes, String authorization) {
         try (Socket s = dialer.dial(host, 80, timeoutMs)) {
             s.setSoTimeout(timeoutMs * 2);
             OutputStream out = s.getOutputStream();
-            out.write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nCache-Control: no-cache\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+            out.write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nCache-Control: no-cache\r\n"
+                + (authorization != null ? "Authorization: " + authorization + "\r\n" : "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
             out.flush();
             InputStream in = s.getInputStream();
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -52,22 +63,50 @@ public final class StickProbe {
             byte[] all = buf.toByteArray();
             int split = indexOf(all, "\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
             if (split < 0) return null;
-            String head = new String(all, 0, split, StandardCharsets.ISO_8859_1);
-            if (!head.startsWith("HTTP/1.") || !head.substring(9).startsWith("200")) return null;
-            byte[] body = new byte[all.length - split - 4];
-            System.arraycopy(all, split + 4, body, 0, body.length);
-            if (head.toLowerCase().contains("transfer-encoding: chunked")) body = unchunk(body);
-            return body;
+            Resp r = new Resp();
+            r.head = new String(all, 0, split, StandardCharsets.ISO_8859_1);
+            if (!r.head.startsWith("HTTP/1.")) return null;
+            r.status = Integer.parseInt(r.head.substring(9, 12));
+            r.body = new byte[all.length - split - 4];
+            System.arraycopy(all, split + 4, r.body, 0, r.body.length);
+            if (r.head.toLowerCase().contains("transfer-encoding: chunked")) r.body = unchunk(r.body);
+            return r;
         } catch (IOException | RuntimeException e) {
             return null;
         }
     }
 
-    /** Returns stick info if host answers like a stick, else null. */
-    public static Info probe(Dialer dialer, String host, int timeoutMs) {
-        byte[] body = get(dialer, host, "/settings.xml", timeoutMs, 256 * 1024);
-        if (body == null) return null;
-        String x = new String(body, StandardCharsets.UTF_8);
+    /** Body of a 200 answer, or null. */
+    public static byte[] get(Dialer dialer, String host, String path, int timeoutMs, int maxBytes) {
+        Resp r = request(dialer, host, path, timeoutMs, maxBytes, null);
+        return r != null && r.status == 200 ? r.body : null;
+    }
+
+    public static Info probe(Dialer dialer, String host, int timeoutMs) { return probe(dialer, host, timeoutMs, null, null); }
+
+    /**
+     * Stick info if host answers like a stick, else null. With its web login on (through the home network) the stick
+     * answers 401: with a user/password we log in; without (or with a wrong one) the result is marked needsLogin and
+     * its ssid is the login realm, which is the stick's Wi-Fi name.
+     */
+    public static Info probe(Dialer dialer, String host, int timeoutMs, String user, String password) {
+        Resp r = request(dialer, host, "/settings.xml", timeoutMs, 256 * 1024, null);
+        if (r == null) return null;
+        if (r.status == 401) {
+            Digest.Challenge ch = Digest.parse(r.header("WWW-Authenticate"));
+            if (ch == null || ch.realm.isEmpty()) return null;
+            if (user != null && password != null) {
+                Resp r2 = request(dialer, host, "/settings.xml", timeoutMs, 256 * 1024, Digest.authorization(ch, "GET", "/settings.xml", user, password));
+                if (r2 != null && r2.status == 200) return parse(new String(r2.body, StandardCharsets.UTF_8), host);
+            }
+            Info i = new Info();
+            i.host = host; i.ssid = ch.realm; i.needsLogin = true;
+            return i;
+        }
+        return r.status == 200 ? parse(new String(r.body, StandardCharsets.UTF_8), host) : null;
+    }
+
+    static Info parse(String x, String host) {
         // a stick's settings always carry these; a random web server won't
         if (!x.contains("<ssid") || !(x.contains("<serial") || x.contains("<version"))) return null;
         Info i = new Info();
@@ -88,8 +127,8 @@ public final class StickProbe {
         return i;
     }
 
-    /** Checks every address of a /24 network in parallel and returns the first stick found (matching mac, if given). */
-    public static Info scanSubnet(Dialer dialer, String ownIp, String wantMac, int timeoutMs, int threads) {
+    /** Checks every address of a /24 in parallel; first stick found that `accept` agrees with. */
+    public static Info scanSubnet(Dialer dialer, String ownIp, java.util.function.Predicate<Info> accept, int timeoutMs, int threads, String user, String password) {
         String[] p = ownIp.split("\\.");
         if (p.length != 4) return null;
         String base = p[0] + "." + p[1] + "." + p[2] + ".";
@@ -99,8 +138,8 @@ public final class StickProbe {
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         for (String h : hosts) pool.execute(() -> {
             if (found.get() != null) return;
-            Info i = probe(dialer, h, timeoutMs);
-            if (i != null && (wantMac == null || wantMac.equalsIgnoreCase(i.mac))) found.compareAndSet(null, i);
+            Info i = probe(dialer, h, timeoutMs, user, password);
+            if (i != null && accept.test(i)) found.compareAndSet(null, i);
         });
         pool.shutdown();
         try {

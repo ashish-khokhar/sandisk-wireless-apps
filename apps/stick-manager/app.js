@@ -1,17 +1,21 @@
-// Stick Manager (app id "drive"): a stand-in for the SanDisk Connect Drive app (discontinued). Runs from the stick itself, in any browser.
+// Stick Manager: a stand-in for the SanDisk Connect Drive app (discontinued). Runs from the stick itself, in any browser.
 // Files, photos, videos, music, phone backup and device status. Storage is the stick's own WebDAV-style API.
 import { join, dirname, basename, mimeFor } from '/myconnect/stickos/sdk/stick.js';
 import { $, h, fmtSize, fmtDate, fmtTime, kindOf, ICON, toast, sleep, sortBy } from './util.js';
 import { thumbFor, lazy } from './thumbs.js';
 import { fs, scan, cached } from './library.js';
 import { readTags } from './id3.js';
-import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState, describe, diagnostics, setPowerSave, setChannel, setWifiName, setWifiPassword, removeWifiPassword, checkPasswords, validWpaPassphrase } from './settings.js';
+import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState, describe, diagnostics, setPowerSave, setChannel, setWifiName, setWifiPassword, removeWifiPassword, checkPasswords, validWpaPassphrase, setWebLogin, removeWebLogin, validWebUser } from './settings.js';
 
 const view = $('view');
 // Opened inside the launcher, which already shows the name and a back button: don't show them twice.
 if (window.top !== window) { $('home').hidden = true; document.querySelector('#top h1').hidden = true; }
 const TABS = [['files', 'Files'], ['photos', 'Photos'], ['videos', 'Videos'], ['music', 'Music'], ['backup', 'Backup'], ['device', 'Device']];
-const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('drive.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('drive.' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } } };
+// Settings saved by the app when it was still called Drive: move them over once.
+try {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('drive.')) { if (localStorage.getItem('stick-manager.' + k.slice(6)) === null) localStorage.setItem('stick-manager.' + k.slice(6), localStorage.getItem(k)); localStorage.removeItem(k); }
+} catch { /* storage unavailable */ }
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('stick-manager.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('stick-manager.' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } } };
 const S = { tab: 'files', cwd: '/', sel: new Set(), selecting: false, sort: store.get('sort', 'name'), dir: store.get('dir', 1), filter: '', hidden: false };
 let gen = 0; // bumped on every navigation so late async results from the old view are ignored
 
@@ -372,7 +376,7 @@ async function deviceView() {
     ['Model', [d.model, d.buildModel].filter(Boolean).join(' / ')], ['Wi-Fi name', d.ssid], ['Host name', d.host], ['MAC address', d.mac],
     ['Firmware', fw + (/2050/.test(fw) || /^4\.1\.0/.test(d.firmware) ? ' — the last version SanDisk released' : '')], ['Firmware waiting to install', d.pendingFirmware && d.pendingFirmware !== '0' ? d.pendingFirmware : ''],
     ['Battery', [d.battery, d.voltage && (d.voltage / 1000).toFixed(2) + ' V'].filter(Boolean).join(' · ')], ['USB mode', d.usb],
-    ['Own Wi-Fi security', d.wifiSecurity || 'none'], ['Web login', d.webAuth === 'all' ? 'on (user \u201Cowner\u201D, same password as the Wi-Fi when set from here)' : d.webAuth ? 'off' : ''],
+    ['Own Wi-Fi security', d.wifiSecurity || 'none'], ['Web login', d.webAuth === 'all' ? `on, user \u201C${st.get('authowner') || 'owner'}\u201D (asked for through the home network only)` : d.webAuth ? 'off' : ''],
     ['Own Wi-Fi (access point)', d.apEnabled === 'false' ? 'off' : d.apEnabled ? 'on' : ''], ['Devices on its Wi-Fi', d.clients], ['Wi-Fi channel', d.channel],
     ['Power-save timer', d.timeout === '0' ? 'never' : d.timeout && d.timeout + ' min'],
     ['Home network', d.home.enabled ? `on, ${STATUS_HELP[d.home.status] || d.home.status || ''}${d.home.ssid ? ' (' + d.home.ssid + ')' : ''}${d.home.ip && d.home.ip !== '0.0.0.0' ? ' · ' + d.home.ip : ''}` : 'off'],
@@ -380,7 +384,7 @@ async function deviceView() {
     ['Card', Object.entries(d.card).filter(([k]) => !/^(path|blocksize)$/.test(k)).map(([k, v]) => `${k}: ${/^(free|total)$/.test(k) && /^\d+$/.test(v) ? fmtSize(+v * (+d.card.blocksize || 1)) : v}`).join(' · ')],
     ['Firmware features', Object.entries(d.features).map(([k, v]) => `${k} v${v}`).join(' · ')],
   ])));
-  view.append(homeCard(st), settingsCard(d, st));
+  view.append(homeCard(st), webLoginCard(d, st), settingsCard(d, st));
   view.append(h('details', { class: 'card' }, h('summary', {}, 'Everything the stick reported (raw)'), tr(Object.entries(st.values).map(([a, b]) => [a, /wpapsk|authhash/i.test(a) ? '[hidden]' : b]))));
 }
 
@@ -390,9 +394,30 @@ function diagCard() {
     h('p', { class: 'muted' }, 'Saves everything the stick reports (settings, saved networks, headers) into one text file on the stick, with password hashes blanked out. Send it to whoever is helping you.'),
     h('div', { class: 'bar' }, h('button', { onclick: async () => {
       out.textContent = 'Collecting…';
-      try { const text = await diagnostics(); const name = `diagnostics-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.txt`; await fs.write('/stickos/appdata/drive/' + name, text, { type: 'text/plain' });
-        const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name }, 'Download it'); out.textContent = `Saved as /stickos/appdata/drive/${name}. `; out.append(a);
+      try { const text = await diagnostics(); const name = `diagnostics-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.txt`; await fs.write('/stickos/appdata/stick-manager/' + name, text, { type: 'text/plain' });
+        const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: name }, 'Download it'); out.textContent = `Saved as /stickos/appdata/stick-manager/${name}. `; out.append(a);
       } catch (e) { out.textContent = 'Failed: ' + e.message; } } }, 'Collect diagnostics')), out);
+}
+
+// The web login: what the stick asks for when someone opens it through the home network (HTTP Digest).
+function webLoginCard(d, st) {
+  const on = d.webAuth === 'all';
+  const user = h('input', { value: st.get('authowner') || 'owner', autocomplete: 'off', autocapitalize: 'off', style: 'max-width:12em' });
+  const pw = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'new-password' }), pw2 = h('input', { type: 'password', placeholder: 'Same again', autocomplete: 'new-password' });
+  const apply = async (what, fn) => { if (!(await confirmBox(what, 'Apply'))) return; try { await fn(); toast('Saved. The stick may restart its Wi-Fi; reload this page in a moment.', 7000); } catch (e) { toast(e.message, 8000); } };
+  return h('div', { class: 'card' }, h('h2', {}, 'Web login'),
+    h('p', { class: 'muted' }, 'A user name and password the stick asks for when someone opens it through your home network, so other devices at home can\u2019t browse your files. It is never asked on the stick\u2019s own Wi-Fi, so you can always come back here and change it.'),
+    h('p', {}, on ? `On, user \u201C${st.get('authowner') || 'owner'}\u201D.` : 'Off: anyone on your home network can open the stick once it has joined.'),
+    h('p', { class: 'muted' }, 'Tip: it\u2019s plain HTTP, so treat this as a lock on the door rather than a safe, and use a password you don\u2019t use anywhere else. The stick stores only a hash of it, and that hash is tied to the stick\u2019s Wi-Fi name: renaming the Wi-Fi needs the web login password too.'),
+    h('div', { class: 'bar' }, h('label', {}, 'User ', user), pw, pw2),
+    h('div', { class: 'bar' },
+      h('button', { class: 'primary', onclick: () => {
+        if (!validWebUser(user.value)) return toast('User name: 1 to 32 letters, digits, dots, dashes or underscores.');
+        if (!pw.value) return toast('Enter a password.'); if (pw.value !== pw2.value) return toast('The two passwords don\u2019t match.');
+        if (pw.value.length < 8 && !confirm('That password is short. Use it anyway?')) return;
+        apply(`${on ? 'Change' : 'Turn on'} the web login for user \u201C${user.value}\u201D?`, () => setWebLogin(st, user.value, pw.value));
+      } }, on ? 'Change login' : 'Turn on'),
+      on && h('button', { class: 'danger', onclick: () => apply('Turn the web login off? Anyone on your home network will be able to open the stick.', removeWebLogin) }, 'Turn off')));
 }
 
 function settingsCard(d, st) {
@@ -417,7 +442,7 @@ function settingsCard(d, st) {
     h('h3', { class: 'month' }, 'Wi-Fi password'), h('p', { class: 'muted' }, `Right now: ${d.wifiSecurity && d.wifiSecurity !== 'none' ? d.wifiSecurity.toUpperCase() + ' password set' : 'open, anyone nearby can join'}. 8 to 63 characters. Write it down: I don’t know of a reset that clears it.`),
     h('div', { class: 'bar' }, pw, pw2, h('button', { onclick: () => {
       if (!validWpaPassphrase(pw.value)) return toast('The password must be 8 to 63 characters: letters, digits, symbols or spaces.'); if (pw.value !== pw2.value) return toast('The two passwords don\u2019t match.');
-      apply('Set this password on the stick\u2019s Wi-Fi?', 'Every phone has to rejoin with the new password.' + (d.webAuth === 'all' ? ' The stick\u2019s web login (user \u201Cowner\u201D) changes to the same password.' : ''), () => setWifiPassword(st, pw.value)); } }, 'Set password'),
+      apply('Set this password on the stick\u2019s Wi-Fi?', 'Every phone has to rejoin with the new password.', () => setWifiPassword(st, pw.value)); } }, 'Set password'),
       d.wifiSecurity && d.wifiSecurity !== 'none' && h('button', { class: 'danger', onclick: () => apply('Remove the Wi-Fi password?', 'Anyone in range will be able to join the stick and read the card.', removeWifiPassword) }, 'Remove password')),
     h('h3', { class: 'month' }, 'Own Wi-Fi (access point)'),
     h('p', { class: 'muted' }, homeOk ? `Turning this off leaves the stick reachable only through your home network (${d.home.ip}). I don’t know whether it turns its own Wi-Fi back on by itself if that network disappears, so only do this once home Wi-Fi has been reliable for a while.` : 'Only available while the stick is connected to your home network, so you can’t lock yourself out.'),

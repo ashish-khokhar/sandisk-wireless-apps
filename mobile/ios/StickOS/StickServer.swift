@@ -10,6 +10,13 @@ final class StickServer {
     var isTrustedApp: (String) -> Bool = { _ in false }
     var allowThirdParty: () -> Bool = { false }
     var onUpstreamFailed: (String) -> Void = { _ in }
+    var onLoginRequired: (String) -> Void = { _ in }
+    private var _credentials: (String, String)?
+    /// The stick's web login (asked for through the home network).
+    var credentials: (String, String)? {
+        get { lock.lock(); defer { lock.unlock() }; return _credentials }
+        set { lock.lock(); _credentials = newValue; lock.unlock() }
+    }
 
     private let token: String
     private let roots: [URL]                // overlay (verified updates) first, then the app's own copy
@@ -241,7 +248,7 @@ final class StickServer {
         q.setValue("close", forHTTPHeaderField: "Connection")
         q.setValue("identity", forHTTPHeaderField: "Accept-Encoding") // keep lengths exact: no compression
         slots.wait()
-        let relay = Relay(conn: c, head: r.method == "HEAD") { [weak self] failed in
+        let relay = Relay(conn: c, head: r.method == "HEAD", credentials: credentials, loginRequired: { [weak self] realm in self?.onLoginRequired(realm) }) { [weak self] failed in
             self?.slots.signal()
             if let f = r.bodyFile { try? FileManager.default.removeItem(at: f) }
             if let why = failed { self?.onUpstreamFailed(why) }
@@ -262,10 +269,23 @@ final class StickServer {
     /// Streams the stick's answer back to the WebView, pausing the download when the WebView is slower than the stick.
     private final class Relay: NSObject, URLSessionDataDelegate {
         let conn: NWConnection; let head: Bool; let finished: (String?) -> Void
+        let credentials: (String, String)?; let loginRequired: (String) -> Void
         weak var task: URLSessionTask?
         private var sentHead = false, pending = 0, done = false
         private let lock = NSLock()
-        init(conn: NWConnection, head: Bool, finished: @escaping (String?) -> Void) { self.conn = conn; self.head = head; self.finished = finished }
+        init(conn: NWConnection, head: Bool, credentials: (String, String)?, loginRequired: @escaping (String) -> Void, finished: @escaping (String?) -> Void) {
+            self.conn = conn; self.head = head; self.credentials = credentials; self.loginRequired = loginRequired; self.finished = finished
+        }
+
+        /// The stick's web login (HTTP Digest). URLSession re-sends the request, body included, with the answer.
+        func urlSession(_ s: URLSession, task: URLSessionTask, didReceive ch: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            if ch.protectionSpace.authenticationMethod == NSURLAuthenticationMethodHTTPDigest, ch.previousFailureCount == 0, let c = credentials {
+                completionHandler(.useCredential, URLCredential(user: c.0, password: c.1, persistence: .none))
+            } else {
+                loginRequired(ch.protectionSpace.realm ?? "")
+                completionHandler(.performDefaultHandling, nil)   // the 401 goes back to the page
+            }
+        }
 
         func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             completionHandler(nil) // pass redirects through untouched

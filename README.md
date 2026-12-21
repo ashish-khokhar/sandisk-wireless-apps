@@ -55,7 +55,7 @@ can tamper with them. Install the APK from this repo's Releases page. See [mobil
 
 ## Stick Manager
 
-Folder `apps/drive` (the app id stays `drive`, so installed copies update in place).
+Folder `apps/stick-manager`. It replaces the earlier "Drive" app (id `drive`): installing it removes Drive automatically.
 
 SanDisk dropped the Connect Drive app, so this stands in for it. It runs from the stick, so there is nothing to
 install on your phone. Open it from the launcher.
@@ -72,6 +72,9 @@ install on your phone. Open it from the launcher.
 - **Home Wi-Fi**: scan for your router, save it with its password and connect. The stick then also joins your home
   network, so everyone at home can use it without switching Wi-Fi. It keeps its own Wi-Fi as well, so you can always
   get back in. The Device tab shows the stick's address on your home network once it's connected.
+- **Web login**: a user name and password the stick asks for when it's opened through your home network (it never asks
+  on its own Wi-Fi, so you can't lock yourself out). Turn it on, change it or turn it off in the Device tab. The phone
+  app remembers it and logs in for you.
 
 The stick has no media index, so the first visit to Photos, Videos or Music walks the folders once (slow on a big
 card) and remembers the result. Press Rescan after adding files.
