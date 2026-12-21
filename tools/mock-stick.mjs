@@ -8,10 +8,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
+/** %XX form decoding to raw bytes ('+' is a space). */
+const decodeBytes = (s) => { const out = []; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '%' && i + 2 < s.length + 0) { out.push(parseInt(s.slice(i + 1, i + 3), 16)); i += 2; } else out.push(c === '+' ? 32 : c.charCodeAt(0)); } return Buffer.from(out); };
+
 const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', json: 'application/json', svg: 'image/svg+xml',
   png: 'image/png', txt: 'text/plain', wasm: 'application/wasm' };
 
-export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = false, noDirect = false, log = false, cacheLong = false } = {}) {
+export function startMock(opts = {}) {
+  const { port = 8080, dir = '.mockstick', moveNoOverwrite = false, noDirect = false, log = false, cacheLong = false } = opts;
   const root = path.resolve(dir, 'myconnect');
   fs.mkdirSync(root, { recursive: true });
   const token = (p, st) => (crypto.createHash('sha1').update(p + st.mtimeMs).digest('hex').slice(0, 8).toUpperCase()
@@ -22,7 +26,10 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
     return p === root || p.startsWith(root + path.sep) ? p : null;
   };
 
-  const m = { posted: [], saved: [], sidelink: 'false', security: 'none', ap: 'true' };
+  const m = { posted: [], saved: [], sidelink: 'false', security: 'none', ap: 'true', ssid: 'MockStick', timeout: '30', channel: '11',
+    homeNets: { HomeNet: 'home-passphrase' } };
+  // tests can give the stick a Wi-Fi password and web login up front
+  if (opts.stickPassword) { m.security = 'wpa'; m.psk = crypto.pbkdf2Sync(opts.stickPassword, m.ssid, 4096, 32, 'sha1'); m.authhash = crypto.createHash('md5').update(`owner:${m.ssid}:${opts.stickPassword}`).digest('hex'); }
   const server = http.createServer(async (req, res) => {
     const send = (code, body = '', headers = {}) => { res.writeHead(code, { Connection: 'close', ...headers }); res.end(body); };
     let u;
@@ -33,23 +40,48 @@ export function startMock({ port = 8080, dir = '.mockstick', moveNoOverwrite = f
     const cm = u.match(/^\/cache\/[0-9A-F]{64}(\/myconnect\/.*)$/);
     if (cm) { u = cm[1]; viaCache = true; }
     if (u === '/settings.xml') {
-      // shaped after the fields the stock SanDisk app reads (SSID, firmware, battery, card...); the real layout isn't documented
+      // Shaped like a real SDWS4 (firmware 4.1.0 / 2050) answer, captured from a real stick. Passwords are checked the
+      // way the stick does: the form carries the 32-byte WPA key (PBKDF2 of passphrase and network name), not the text.
       const q = new URL(req.url, 'http://x').searchParams;
-      if (req.method === 'POST') { let body = ''; req.on('data', (c) => (body += c)); return req.on('end', () => {
-        m.posted.push(body); const f = new URLSearchParams(body);
-        if (f.get('group') === 'scan') m.scanAt = Date.now();
-        if (f.get('group') === 'saved' && f.get('action') === 'save') { m.saved = m.saved.filter((n) => n.name !== f.get('ssid')); m.saved.push({ name: f.get('ssid'), security: f.get('security') }); }
-        if (f.get('group') === 'saved' && f.get('action') === 'delete') m.saved = m.saved.filter((n) => n.name !== f.get('ssid'));
-        if (f.get('group') === 'saved' && f.get('action') === 'connect') { m.client = { ssid: f.get('ssid'), status: 'connecting', at: Date.now() }; }
-        if (f.has('sidelinken')) m.sidelink = f.get('sidelinken');
-        if (f.has('security')) m.security = f.get('security');
-        if (f.has('ap')) m.ap = f.get('ap');
-        send(200, '<status>ok</status>', { 'Content-Type': 'text/xml' }); }); }
+      if (req.method === 'POST') { const chunks = []; req.on('data', (c) => chunks.push(c)); return req.on('end', () => {
+        const body = Buffer.concat(chunks).toString('latin1'); m.posted.push(body);
+        const f = {}; for (const part of body.split('&')) { const [k, v = ''] = part.split('='); f[decodeBytes(k).toString('latin1')] = decodeBytes(v); }
+        const str = (k) => (f[k] ? f[k].toString('utf8') : undefined);
+        const reply = (s) => send(200, `<status>${s}</status>`, { 'Content-Type': 'text/xml' });
+        if (str('group') === 'scan') { m.scanAt = Date.now(); return reply('ok'); }
+        if (str('group') === 'saved') {
+          const ssid = str('ssid'), action = str('action');
+          if (action === 'save') {
+            const sec = str('security');
+            if (sec === 'wpa' && (!f.password || f.password.length !== 32)) return reply('bad');   // a typed password is refused
+            if (sec === 'wpa' && m.homeNets[ssid] && !f.password.equals(crypto.pbkdf2Sync(m.homeNets[ssid], ssid, 4096, 32, 'sha1'))) m.wrongKey = true;
+            m.saved = m.saved.filter((n) => n.name !== ssid); m.saved.push({ name: ssid, security: sec }); return reply('ok');
+          }
+          if (action === 'delete') { m.saved = m.saved.filter((n) => n.name !== ssid); return reply('ok'); }
+          if (action === 'connect') {
+            if (!m.saved.some((n) => n.name === ssid)) return reply('notfound');
+            m.client = { ssid, status: m.wrongKey ? 'failed' : 'connecting', at: Date.now() }; return reply('ok');
+          }
+        }
+        if (f.sidelinken) m.sidelink = str('sidelinken');
+        if (f.ap) m.ap = str('ap');
+        if (f.ssid && !f.group) m.ssid = str('ssid');
+        if (f.security) {
+          m.security = str('security');
+          if (m.security === 'wpa') { if (!f.password || f.password.length !== 32) return reply('bad'); m.psk = f.password; }
+        }
+        if (f.authhash) m.authhash = str('authhash');
+        if (f.timeout) m.timeout = str('timeout');
+        if (f.channel) m.channel = str('channel');
+        return reply('ok');
+      }); }
       const nets = (l) => l.map((n) => `<ssid name="${n.name}" security="${n.security}" rssi="${n.rssi ?? -60}" connected="${m.client?.status === 'connected' && m.client.ssid === n.name}"/>`).join('');
-      if (q.get('group') === 'scan') return send(200, Date.now() - (m.scanAt || 0) < 1500 ? '<status>scanning</status>' : `<scan>${nets([{ name: 'HomeNet', security: 'wpa2', rssi: -48 }, { name: 'Neighbour', security: 'wep', rssi: -80 }])}</scan>`, { 'Content-Type': 'text/xml' });
-      if (q.get('group') === 'saved') return send(200, `<saved>${nets(m.saved)}</saved>`, { 'Content-Type': 'text/xml' });
+      if (q.get('group') === 'scan') return send(200, Date.now() - (m.scanAt || 0) < 1500 ? '<status>scanning</status>' : `<ssidlist>${nets([{ name: 'HomeNet', security: 'wpa2', rssi: -48 }, { name: 'Neighbour', security: 'wep', rssi: -80 }])}</ssidlist>`, { 'Content-Type': 'text/xml' });
+      if (q.get('group') === 'saved') return send(200, `<ssidlist>${nets(m.saved)}</ssidlist>`, { 'Content-Type': 'text/xml' });
       if (m.client?.status === 'connecting' && Date.now() - m.client.at > 2500) m.client.status = 'connected';
-      return send(200, `<?xml version="1.0"?><settings><ssid>MockStick</ssid><version>4.1.0 (2050S)</version><numericversion>2050</numericversion><serial>D0:E4:0B:00:00:01</serial><model>A03S</model><buildmodel>WFD</buildmodel><hostname>airstash</hostname><security>${m.security}</security><auth>none</auth><channel>6</channel><timeout>15</timeout><ap><enabled>${m.ap}</enabled><clients>1</clients></ap><sidelink><enabled>${m.sidelink}</enabled></sidelink><client ssid="${m.client?.ssid || ''}" status="${m.client?.status || 'unknown'}" ip="${m.client?.status === 'connected' ? '192.168.1.50' : '0.0.0.0'}"/><battery status="high" voltage="3950"/><bitrate warn="6000" critical="8000"/><storederror><description>Watchdog reset</description><file>wifi.c</file><line>812</line><version>2050</version><address>2001F3A0</address><pc>0800C1D4</pc><timestamp>2026-12-20-213344</timestamp></storederror><card><format>exfat</format><label>CONNECT</label><serial>1234ABCD</serial><free>1100795904</free><total>1999912960</total><blocksize>512</blocksize><mounted>true</mounted><readonly>false</readonly></card><features><exfat>1</exfat><security>1</security><cachent>1</cachent><firmwareupdate>2</firmwareupdate><restart>1</restart></features></settings>`, { 'Content-Type': 'text/xml' });
+      const md5 = (b) => crypto.createHash('md5').update(b).digest('hex');
+      const client = m.client ? `<client ssid="${m.client.ssid}" status="${m.client.status}" ip="${m.client.status === 'connected' ? '192.168.1.50' : '0.0.0.0'}"/>` : '';
+      return send(200, `<settings><model>A03S</model><hostname>sandiskFC3CE9.local</hostname><ssid>${m.ssid}</ssid><ap enabled="${m.ap}" clients="1"/><sidelink enabled="${m.sidelink}"/>${client}<version>4.1.0</version><buildmodel>A03E</buildmodel><numericversion>2050</numericversion><storederror description="LMW_PLATFORM" file="lwh " line="666" version="2050" address="0" pc="138e97" timestamp="1797870217"/><battery status="med" voltage="3861"/><bitrate warn="5000" critical="8000"/><appversion><ios>2.2.3</ios><android>2.2.5</android></appversion><serial>D0:E4:0B:00:00:01</serial><security>${m.security}</security>${m.security === 'wpa' ? `<wpapsk hash="md5">${md5(m.psk)}</wpapsk>` : ''}<auth>${m.authhash ? 'all' : 'none'}</auth>${m.authhash ? `<authhash hash="md5">${m.authhash}</authhash><authowner>owner</authowner>` : ''}<channel>${m.channel}</channel><timeout>${m.timeout}</timeout><cards><card status="mounted" format="exfat" serial="67FFE6E0" path="/myconnect/" label="AK-1TB" free="1100791040" total="1999912960" blocksize="512"/></cards><pendingfirmware build=""/><features><exfat version="1">1</exfat><security version="1">1</security><cachent version="1">1</cachent><coex version="1">1</coex><firmwareupdate version="2">2</firmwareupdate><restart verison="1">1</restart></features></settings>`, { 'Content-Type': 'text/xml; charset=utf-8' });
     }
     if (!u.startsWith('/myconnect')) return send(404, 'Not found');
     if (noDirect && req.method === 'GET' && !viaCache && !u.endsWith('/')) return send(404, 'Not found');

@@ -5,7 +5,7 @@ import { $, h, fmtSize, fmtDate, fmtTime, kindOf, ICON, toast, sleep, sortBy } f
 import { thumbFor, lazy } from './thumbs.js';
 import { fs, scan, cached } from './library.js';
 import { readTags } from './id3.js';
-import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState, describe, diagnostics, setPowerSave, setChannel, setWifiName, setWifiPassword, removeWifiPassword } from './settings.js';
+import { readSettings, readSpace, postSettings, scanNetworks, savedNetworks, saveNetwork, removeNetwork, connectNetwork, setSidelink, setAp, homeState, describe, diagnostics, setPowerSave, setChannel, setWifiName, setWifiPassword, removeWifiPassword, checkPasswords, validWpaPassphrase } from './settings.js';
 
 const view = $('view');
 // Opened inside the launcher, which already shows the name and a back button: don't show them twice.
@@ -365,22 +365,22 @@ async function deviceView() {
   const d = describe(st);
   if (d.error && (d.error.description || d.error.file)) {
     view.append(h('div', { class: 'card' }, h('h2', {}, 'Last firmware error'), h('p', { class: 'muted' }, 'The stick keeps a note of its last internal crash. Useful if its Wi-Fi keeps dropping.'),
-      tr([['What', d.error.description], ['Where', d.error.file && `${d.error.file}:${d.error.line}`], ['Firmware', d.error.version], ['Address / PC', [d.error.address, d.error.pc].filter(Boolean).map((x) => '0x' + x).join(' / ')], ['When', d.error.timestamp]])));
+      tr([['What', d.error.description], ['Where', d.error.file && `${d.error.file}:${d.error.line}`], ['Firmware', d.error.version], ['Address / PC', [d.error.address, d.error.pc].filter(Boolean).map((x) => '0x' + x).join(' / ')], ['When', /^\d{9,11}$/.test(d.error.timestamp || '') ? new Date(+d.error.timestamp * 1000).toLocaleString() : d.error.timestamp]])));
   }
   const fw = d.firmware ? `${d.firmware}${d.firmwareCode ? ' (' + d.firmwareCode + ')' : ''}` : '';
   view.append(h('div', { class: 'card' }, h('h2', {}, 'This device'), tr([
     ['Model', [d.model, d.buildModel].filter(Boolean).join(' / ')], ['Wi-Fi name', d.ssid], ['Host name', d.host], ['MAC address', d.mac],
     ['Firmware', fw + (/2050/.test(fw) || /^4\.1\.0/.test(d.firmware) ? ' — the last version SanDisk released' : '')], ['Firmware waiting to install', d.pendingFirmware && d.pendingFirmware !== '0' ? d.pendingFirmware : ''],
     ['Battery', [d.battery, d.voltage && (d.voltage / 1000).toFixed(2) + ' V'].filter(Boolean).join(' · ')], ['USB mode', d.usb],
-    ['Own Wi-Fi security', d.wifiSecurity || 'none'], ['Web password', d.webAuth === 'all' ? 'on (everyone must log in)' : d.webAuth ? 'off' : ''],
+    ['Own Wi-Fi security', d.wifiSecurity || 'none'], ['Web login', d.webAuth === 'all' ? 'on (user \u201Cowner\u201D, same password as the Wi-Fi when set from here)' : d.webAuth ? 'off' : ''],
     ['Own Wi-Fi (access point)', d.apEnabled === 'false' ? 'off' : d.apEnabled ? 'on' : ''], ['Devices on its Wi-Fi', d.clients], ['Wi-Fi channel', d.channel],
     ['Power-save timer', d.timeout === '0' ? 'never' : d.timeout && d.timeout + ' min'],
     ['Home network', d.home.enabled ? `on, ${STATUS_HELP[d.home.status] || d.home.status || ''}${d.home.ssid ? ' (' + d.home.ssid + ')' : ''}${d.home.ip && d.home.ip !== '0.0.0.0' ? ' · ' + d.home.ip : ''}` : 'off'],
     ['Video bitrate limits', [d.bitrateWarn && 'warn ' + d.bitrateWarn, d.bitrateCritical && 'max ' + d.bitrateCritical].filter(Boolean).join(' · ')],
-    ['Card', Object.entries(d.card).map(([k, v]) => `${k}: ${/^(free|total)$/.test(k) && /^\d+$/.test(v) ? fmtSize(+v * (+d.card.blocksize || 1)) : v}`).join(' · ')],
+    ['Card', Object.entries(d.card).filter(([k]) => !/^(path|blocksize)$/.test(k)).map(([k, v]) => `${k}: ${/^(free|total)$/.test(k) && /^\d+$/.test(v) ? fmtSize(+v * (+d.card.blocksize || 1)) : v}`).join(' · ')],
     ['Firmware features', Object.entries(d.features).map(([k, v]) => `${k} v${v}`).join(' · ')],
   ])));
-  view.append(homeCard(st), settingsCard(d));
+  view.append(homeCard(st), settingsCard(d, st));
   view.append(h('details', { class: 'card' }, h('summary', {}, 'Everything the stick reported (raw)'), tr(Object.entries(st.values).map(([a, b]) => [a, /wpapsk|authhash/i.test(a) ? '[hidden]' : b]))));
 }
 
@@ -395,9 +395,11 @@ function diagCard() {
       } catch (e) { out.textContent = 'Failed: ' + e.message; } } }, 'Collect diagnostics')), out);
 }
 
-function settingsCard(d) {
-  const apply = async (what, warn, fn) => { if (!(await confirmBox(`${what}\n\n${warn}`, 'Apply'))) return; try { const r = await fn(); toast('The stick answered: ' + (r || 'ok')); } catch (e) { toast(e.message, 6000); } };
+function settingsCard(d, st) {
+  const apply = async (what, warn, fn) => { if (!(await confirmBox(`${what}\n\n${warn}`, 'Apply'))) return; try { const r = await fn(); toast(r === 'ok' ? 'Done. If the Wi-Fi restarts, reconnect and reload this page.' : 'The stick answered: ' + r, 6000); } catch (e) { toast(e.message, 6000); } };
   const ssid = h('input', { value: d.ssid, maxLength: 32 });
+  const secured = (d.wifiSecurity && d.wifiSecurity !== 'none') || d.webAuth === 'all';
+  const renamePw = h('input', { type: 'password', placeholder: 'Current Wi-Fi password', autocomplete: 'current-password' });
   const tmo = h('select', {}, TIMEOUTS.map(([v, t]) => h('option', { value: v, selected: String(v) === d.timeout }, t)));
   const ch = h('select', {}, Array.from({ length: 11 }, (_, i) => h('option', { value: i + 1, selected: String(i + 1) === d.channel }, 'Channel ' + (i + 1))));
   const pw = h('input', { type: 'password', placeholder: 'New Wi-Fi password', autocomplete: 'new-password' }), pw2 = h('input', { type: 'password', placeholder: 'Same again', autocomplete: 'new-password' });
@@ -405,15 +407,17 @@ function settingsCard(d) {
   const homeOk = d.home.status === 'connected' && d.home.ip && d.home.ip !== '0.0.0.0';
   return h('div', { class: 'card' }, h('h2', {}, 'Stick settings'),
     h('p', { class: 'muted' }, 'The same settings the old app had. Most make the stick restart its Wi-Fi, so this page drops for 10–30 seconds; reload it after.'),
-    h('h3', { class: 'month' }, 'Wi-Fi name'), h('div', { class: 'bar' }, ssid, h('button', { onclick: () => { if (!ssid.value.trim() || ssid.value.length > 32) return toast('1 to 32 characters.'); apply(`Rename the stick’s Wi-Fi to “${ssid.value}”?`, 'Your phone will need to join the new name.', () => setWifiName(ssid.value.trim())); } }, 'Change')),
+    h('h3', { class: 'month' }, 'Wi-Fi name'),
+    secured && h('p', { class: 'muted' }, 'The stick\u2019s Wi-Fi key and web login are both tied to its name, so renaming needs the current password to carry them over.'),
+    h('div', { class: 'bar' }, ssid, secured && renamePw, h('button', { onclick: () => { const n = ssid.value.trim(); if (!n) return toast('Enter a name.'); apply(`Rename the stick\u2019s Wi-Fi to \u201C${n}\u201D?`, 'Your phone will need to join the new name.', () => setWifiName(st, n, renamePw.value)); } }, 'Change')),
     h('h3', { class: 'month' }, 'Power-save timer'), h('p', { class: 'muted' }, 'How long the stick waits with nobody connected before switching off. "Never" drains the battery but keeps it reachable on the home network.'),
     h('div', { class: 'bar' }, tmo, h('button', { onclick: () => apply(`Set the power-save timer to ${tmo.selectedOptions[0].text}?`, 'Takes effect after the Wi-Fi restarts.', () => setPowerSave(tmo.value)) }, 'Change')),
     h('h3', { class: 'month' }, 'Wi-Fi channel'), h('p', { class: 'muted' }, 'Pick 1, 6 or 11 if a neighbour’s network is slowing it down. While it’s on your home network it probably has to use your router’s channel, since it has one radio.'),
     h('div', { class: 'bar' }, ch, h('button', { onclick: () => apply(`Switch the stick’s Wi-Fi to channel ${ch.value}?`, 'Wi-Fi restarts.', () => setChannel(ch.value)) }, 'Change')),
     h('h3', { class: 'month' }, 'Wi-Fi password'), h('p', { class: 'muted' }, `Right now: ${d.wifiSecurity && d.wifiSecurity !== 'none' ? d.wifiSecurity.toUpperCase() + ' password set' : 'open, anyone nearby can join'}. 8 to 63 characters. Write it down: I don’t know of a reset that clears it.`),
     h('div', { class: 'bar' }, pw, pw2, h('button', { onclick: () => {
-      if (pw.value.length < 8 || pw.value.length > 63) return toast('The password must be 8 to 63 characters.'); if (pw.value !== pw2.value) return toast('The two passwords don’t match.');
-      apply('Set this password on the stick’s Wi-Fi?', 'Every phone has to rejoin with the new password.', () => setWifiPassword(pw.value)); } }, 'Set password'),
+      if (!validWpaPassphrase(pw.value)) return toast('The password must be 8 to 63 characters: letters, digits, symbols or spaces.'); if (pw.value !== pw2.value) return toast('The two passwords don\u2019t match.');
+      apply('Set this password on the stick\u2019s Wi-Fi?', 'Every phone has to rejoin with the new password.' + (d.webAuth === 'all' ? ' The stick\u2019s web login (user \u201Cowner\u201D) changes to the same password.' : ''), () => setWifiPassword(st, pw.value)); } }, 'Set password'),
       d.wifiSecurity && d.wifiSecurity !== 'none' && h('button', { class: 'danger', onclick: () => apply('Remove the Wi-Fi password?', 'Anyone in range will be able to join the stick and read the card.', removeWifiPassword) }, 'Remove password')),
     h('h3', { class: 'month' }, 'Own Wi-Fi (access point)'),
     h('p', { class: 'muted' }, homeOk ? `Turning this off leaves the stick reachable only through your home network (${d.home.ip}). I don’t know whether it turns its own Wi-Fi back on by itself if that network disappears, so only do this once home Wi-Fi has been reliable for a while.` : 'Only available while the stick is connected to your home network, so you can’t lock yourself out.'),
@@ -428,10 +432,13 @@ function homeCard(st) {
   const ssid = h('input', { placeholder: 'Network name (SSID)' }), pw = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'off' });
   const sec = h('select', {}, [['wpa', 'WPA / WPA2'], ['wep', 'WEP'], ['none', 'Open (no password)']].map(([v, t]) => h('option', { value: v }, t)));
   const useHome = h('input', { type: 'checkbox', checked: hs.enabled, onchange: async () => { try { await setSidelink(useHome.checked); msg(useHome.checked ? 'Home Wi-Fi turned on.' : 'Home Wi-Fi turned off.'); } catch (e) { useHome.checked = !useHome.checked; msg(e.message); } } });
+  const host = st.get('hostname'); const hostTip = host ? `, or try http://${host}/ (computers usually find it by that name)` : '';
   async function waitConnected(name) {
     for (let i = 0; i < 25; i++) {
       await sleep(2500); let s2; try { s2 = homeState(await readSettings()); } catch { msg('Waiting for the stick (its Wi-Fi may be restarting)…'); continue; }
-      if (s2.status === 'connected') { Object.assign(hs, s2); msg(`Connected to “${name}”. The stick’s address on your home network is ${s2.ip}. Open http://${s2.ip}/myconnect/stickos/launcher.html from any device on that network.`); return; }
+      let savedNow = []; try { savedNow = (await savedNetworks()) || []; } catch { /* busy */ }
+      if (s2.status !== 'connected' && savedNow.some((n) => n.name === name && n.connected)) s2.status = 'connected';
+      if (s2.status === 'connected') { Object.assign(hs, s2); msg(s2.ip ? `Connected to \u201C${name}\u201D. The stick\u2019s address on your home network is ${s2.ip}. Open http://${s2.ip}/myconnect/stickos/launcher.html from any device on that network${hostTip}.` : `Connected to \u201C${name}\u201D. Its address on the home network shows up in your router${hostTip}.`); return; }
       if (s2.status === 'failed') { msg('The stick couldn’t join that network. Check the password and that the router is in range.'); return; }
       msg(`Connecting to “${name}”… (${s2.status || 'working'})`);
     }
@@ -460,7 +467,7 @@ function homeCard(st) {
     h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async () => {
       const name = ssid.value.trim(); if (!name) return msg('Enter the network name first.');
       if (sec.value !== 'none' && !pw.value) return msg('Enter the Wi-Fi password.');
-      try { msg('Saving…'); await saveNetwork(name, sec.value, pw.value); await setSidelink(true); useHome.checked = true; pw.value = ''; await drawSaved(); await connect(name); } catch (e) { msg('Could not save: ' + e.message); } } }, 'Save and connect')), out);
+      try { msg('Saving…'); await saveNetwork(name, sec.value, pw.value); await setSidelink(true); useHome.checked = true; pw.value = ''; await drawSaved(); await connect(name); } catch (e) { msg('Could not save: ' + e.message + (e.status === 'bad' ? '. Check the password, and that the network is 2.4 GHz with WPA2 or WPA2/WPA3 mixed: the stick can\u2019t join 5 GHz-only or WPA3-only networks.' : '')); } } }, 'Save and connect')), out);
   drawSaved(); return box;
 }
 

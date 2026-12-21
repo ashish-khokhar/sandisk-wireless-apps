@@ -1,8 +1,10 @@
 // Drive's pure helpers: EXIF thumbnail extraction and ID3 tags. (The UI is exercised in a real browser, see README.)
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+globalThis.DOMParser ??= class {};
 import { exifThumb } from '../apps/drive/exif.js';
 import { parseID3 } from '../apps/drive/id3.js';
-import { formEncode } from '../apps/drive/settings.js';
+import { formEncode, wpaKey, wpaCheck, authHash, validWpaPassphrase } from '../apps/drive/settings.js';
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
 // a minimal JPEG: SOI, APP1(Exif, little-endian TIFF, IFD0 empty, IFD1 -> thumbnail), then image data
@@ -28,5 +30,11 @@ const tag = Uint8Array.from([...Buffer.from('ID3'), 3, 0, 0, ...syn(frames.lengt
 const t = parseID3(tag);
 ok(t.title === 'Hello' && t.artist === 'World', 'id3 title/artist');
 ok(Object.keys(parseID3(Uint8Array.from([1, 2, 3]))).length === 0, 'no tag -> empty');
-ok(formEncode({ group: 'saved', action: 'save', ssid: 'My Wi-Fi €', password: 'p@ss&w=d' }) === 'group=saved&action=save&ssid=My+Wi-Fi+%A4&password=p%40ss%26w%3Dd', 'form encoding (latin-9, reserved chars)');
+ok(formEncode({ group: 'saved', action: 'save', ssid: 'My Wi-Fi \u20ac', x: 'p@ss&w=d' }) === 'group=saved&action=save&ssid=My+Wi-Fi+%E2%82%AC&x=p%40ss%26w%3Dd', 'form encoding: UTF-8 names, reserved characters escaped');
+ok(formEncode({ password: Uint8Array.from([0, 65, 32, 255]) }) === 'password=%00A+%FF', 'form encoding of raw key bytes');
+// IEEE 802.11i test vector: passphrase "password", SSID "IEEE"
+ok(Buffer.from(wpaKey('password', 'IEEE')).toString('hex') === 'f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e', 'WPA key derivation (802.11i vector)');
+ok(wpaCheck('password', 'IEEE') === crypto.createHash('md5').update(Buffer.from('f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e', 'hex')).digest('hex'), 'wpapsk check value = MD5 of the key');
+ok(authHash('secret', 'Stick') === crypto.createHash('md5').update('owner:Stick:secret').digest('hex'), 'web login hash');
+ok(validWpaPassphrase('12345678') && !validWpaPassphrase('1234567') && !validWpaPassphrase('x'.repeat(64)) && !validWpaPassphrase('pässword'), 'WPA passphrase rules');
 console.log(`drive helpers: ${n} checks passed`);

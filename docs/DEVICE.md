@@ -63,19 +63,53 @@ With a web password on, the stick asks for HTTP **Digest** (MD5, qop=auth), user
 | `features` (`exfat`, `security`, `cachent`, `firmwareupdate`, `restart`, …) | Feature versions the firmware supports |
 | USB mode | The app showed "Wireless Stick in USB mode" while plugged into a computer. Wi-Fi file access stops then |
 
+## Passwords are never sent as typed
+
+Confirmed from the old app's code (`Device.addHomeNetwork`, `Device.enableSecurity`, `PBKDF2`, `SecurityModel`) and
+from a real stick, which answers `<status>bad</status>` to a typed password:
+
+- **WPA password** (home network or the stick's own Wi-Fi): the form carries the 32-byte WPA key,
+  `PBKDF2-HMAC-SHA1(passphrase, salt = network name, 4096 rounds)`, as raw bytes (each byte %-encoded). The app only
+  allows passphrases of 8 to 63 printable ASCII characters.
+- **WEP key**: the raw key bytes (10 or 26 hex digits decoded, or the 5/13 characters as is).
+- **Network names**: UTF-8 bytes.
+- `<wpapsk hash="md5">` in settings.xml = MD5 of the stick's WPA key, and `<authhash hash="md5">` =
+  MD5(`owner:<stick Wi-Fi name>:<password>`) (HTTP Digest HA1 for user `owner`). Both let an app check a password
+  before changing anything, and both are readable by anyone who can reach the stick.
+- Both include the stick's Wi-Fi **name**, so renaming the stick must re-send `security=wpa&password=<key for the new
+  name>` and `auth=all&authowner=owner&authhash=<hash for the new name>`. Renaming without them leaves a key that no
+  longer matches your password. Stick Manager checks your current password against `wpapsk`/`authhash` first.
+
+## What a real stick returns
+
+Captured from an SDWS4 on firmware 4.1.0 (2050):
+
+    <settings><model>A03S</model><hostname>sandiskXXXXXX.local</hostname><ssid>…</ssid><ap enabled="true" clients="0"/>
+    <sidelink enabled="true"/><version>4.1.0</version><buildmodel>A03E</buildmodel><numericversion>2050</numericversion>
+    <storederror description="LMW_PLATFORM" file="lwh " line="666" version="2050" address="0" pc="138e97" timestamp="<unix time>"/>
+    <battery status="med" voltage="3861"/><bitrate warn="5000" critical="8000"/><appversion><ios>2.2.3</ios><android>2.2.5</android></appversion>
+    <serial>D0:E4:0B:…</serial><security>wpa</security><wpapsk hash="md5">…</wpapsk><auth>all</auth><authhash hash="md5">…</authhash>
+    <authowner>owner</authowner><channel>11</channel><timeout>30</timeout>
+    <cards><card status="mounted" format="exfat" serial="…" path="/myconnect/" label="…" free="…" total="…" blocksize="512"/></cards>
+    <pendingfirmware build=""/><features><exfat version="1">1</exfat>…<coex version="1">1</coex>…</features></settings>
+
+- `?group=saved` answers `<ssidlist>…</ssidlist>`, empty when nothing is saved.
+- There is no `<client>` element while the stick isn't on a home network.
+- `hostname` ends in `.local`, so computers on the home network can usually reach it by name.
+
 ## Changing things (POST /settings.xml)
 
 | Fields | Effect |
 |---|---|
 | `ssid=<name>` | Rename the Wi-Fi (restart) |
-| `security=wpa&password=<8–63 chars>` / `security=wep&password=…` / `security=none` | Own Wi-Fi password |
+| `security=wpa&password=<32-byte key>` / `security=wep&password=<key bytes>` / `security=none` | Own Wi-Fi password (the old app also re-sent `auth`/`authhash` to keep the web login on the same password) |
 | `auth=all&authowner=owner&authhash=<HA1>` / `auth=none` | Web password (Digest). **Not in Stick Manager yet**, because I can't confirm the realm the hash uses |
 | `timeout=<minutes>` | Power-save timer |
 | `channel=<n>` | Wi-Fi channel |
 | `ap=true\|false` | Own Wi-Fi on/off. Stick Manager only allows "off" while the home network is connected |
 | `sidelinken=true\|false` | Home-network mode on/off |
 | `group=scan` | Start a Wi-Fi scan. Poll `GET ?group=scan` until it stops saying `<status>scanning</status>` |
-| `group=saved&action=save&ssid=…&security=none\|wep\|wpa&password=…` | Save a home network. Hidden networks work too, by typing the name |
+| `group=saved&action=save&ssid=…&security=none\|wep\|wpa&password=<key bytes>` | Save a home network (see "Passwords are never sent as typed"). Hidden networks work too, by typing the name |
 | `group=saved&action=delete&ssid=…` | Forget one |
 | `group=saved&action=connect&ssid=…` | Join one now |
 
