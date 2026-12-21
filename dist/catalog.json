@@ -3,8 +3,8 @@
  "core": {
   "version": "1.3.0",
   "file": "stickos-core-1.3.0.zip",
-  "size": 54969,
-  "sha256": "8aed2ba4dc29347fa0a969f36c75332851531140d9a5e42c3b260824102c3f72"
+  "size": 55373,
+  "sha256": "ea500e7f2970c4dab3771d02e1ccd1240ea6daa4ac7719250941f1b3c35323a9"
  },
  "apps": [
   {
