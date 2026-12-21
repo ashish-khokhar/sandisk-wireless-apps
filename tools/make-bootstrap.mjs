@@ -19,7 +19,7 @@ const b64 = (u8) => Buffer.from(u8).toString('base64');
 const apps = {};
 for (const d of fs.readdirSync(staged.apps, { withFileTypes: true }).filter((e) => e.isDirectory())) apps[d.name] = b64(packDir(path.join(staged.apps, d.name)).bytes);
 const payload = {
-  device: b64(zipSync(files, { level: 9 })),
+  device: b64(zipSync(files, { level: 9, mtime: 315532800000 })),
   apps,
   src: {
     stick: fs.readFileSync(`${dev}/stickos/sdk/stick.js`, 'utf8'),

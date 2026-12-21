@@ -36,3 +36,6 @@ input[type=text], input:not([type]) { font: inherit; padding: 7px 10px; border: 
 #msg { min-height: 1.4em; font-size: .9rem; } #msg.err { color: var(--danger); } #msg.ok { color: var(--accent); }
 menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 10px 0 0; }
 details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); }
+
+#updates { background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .92rem; }
+#updates span { flex: 1; min-width: 12em; }

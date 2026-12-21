@@ -1,6 +1,11 @@
 {
  "version": 1,
- "generated": "2026-12-21T05:58:21.993Z",
+ "core": {
+  "version": "1.1.0",
+  "file": "stickos-core-1.1.0.zip",
+  "size": 53726,
+  "sha256": "9d2f4ae7a45d5da356260684e9ab27b5ad4fe0c15d98487c520c467ca07fb640"
+ },
  "apps": [
   {
    "id": "notes",
@@ -12,19 +17,19 @@
    ],
    "file": "notes-1.0.0.stickapp",
    "size": 5283,
-   "sha256": "41cf663e29dfff8119f8f3f44c51767105be6f7ea447228f8f2e5ed200eb8067"
+   "sha256": "8fe6785b014e4a5a019fc12178d6aff9edb0afec1aec03afc78583f55285b8e1"
   },
   {
    "id": "vault",
    "name": "Vault",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "description": "KeePass-compatible password manager. Stores a standard .kdbx file on the stick, so KeePassXC, KeePassDX and Strongbox open the same database.",
    "permissions": [
     "storage"
    ],
-   "file": "vault-1.0.0.stickapp",
+   "file": "vault-1.0.1.stickapp",
    "size": 63411,
-   "sha256": "c0a2ba050f62b45b97ad890dc73cc3af6ccf38c2fb3fc49d11ebf466459e20a8"
+   "sha256": "9733c5a3042245aede57d1a0d3ad0ed01de56b474fd746133256dc27ab4ed8d7"
   }
  ]
 }

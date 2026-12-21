@@ -89,13 +89,20 @@ const todo = await fs.readJSON('/todo.json', { items: [] });
 `node tools/pack.mjs apps/notes` builds `dist/notes-1.0.0.stickapp` (a renamed zip). In the launcher choose
 **+ Install** and pick the file.
 
-## App catalog
+## Updates and the app catalog
 
-The workflow in `.github/workflows/release.yml` runs the tests, packs every app in `apps/` and publishes a
-`catalog.json` plus the packages to GitHub Pages. To use it, enable Pages for your fork (Settings, Pages, Source:
-GitHub Actions). In the launcher choose **+ Install, From a catalog** and paste
-`https://<you>.github.io/<repo>/catalog.json`. The stick needs internet for that (turn on its pass-through mode).
-Downloads are checked against the SHA-256 in the catalog.
+You only need the bootstrap page once. After that the launcher checks the catalog (at most once an hour, when it opens)
+and shows a banner when there are updates or new apps. **Update all** installs new app versions and updates the
+launcher itself. **+ Install** lists everything in the catalog, and there's a "Check for updates now" button.
+
+The catalog is `dist/catalog.json` in this repo, read straight from GitHub
+(`https://raw.githubusercontent.com/ashish-khokhar/sandisk-wireless-apps/main/dist/catalog.json`), with the packages
+next to it. No GitHub Pages needed. Downloads are checked against the SHA-256 in the catalog. Your phone needs
+internet while it does this, so turn on the stick's pass-through mode. If it can't reach the catalog, nothing happens.
+
+To publish a change: bump the version (an app's `manifest.json`, or `version` in `package.json` for the launcher),
+run `node tools/build-catalog.mjs dist` and push. The GitHub workflow does the same on every push and commits `dist/`.
+To use your own fork, change `DEFAULT_CATALOG` in `device/stickos/launcher.js` or paste another URL in the install dialog.
 
 ## Security, plainly
 

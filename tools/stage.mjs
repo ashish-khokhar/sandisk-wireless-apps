@@ -21,8 +21,9 @@ function copyDir(src, dst) {
     e.isDirectory() ? copyDir(s, d) : fs.copyFileSync(s, d);
   }
 }
+const CORE_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 async function bundle(entry, outfile) {
-  await build({ entryPoints: [entry], outfile, bundle: true, format: 'esm', minify: true, target: 'es2020', plugins: [aliasPlugin], legalComments: 'none', logLevel: 'error' });
+  await build({ entryPoints: [entry], outfile, define: { __CORE_VERSION__: JSON.stringify(CORE_VERSION) }, bundle: true, format: 'esm', minify: true, target: 'es2020', plugins: [aliasPlugin], legalComments: 'none', logLevel: 'error' });
 }
 /** Inline <link rel=stylesheet> into <style>; return the list of css files used. */
 function inlineCss(htmlPath, baseDir, resolveHref) {

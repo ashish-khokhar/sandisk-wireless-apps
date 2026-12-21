@@ -1,8 +1,11 @@
 import { StickFS, join } from '/myconnect/stickos/sdk/stick.js';
-import { installPackage, uninstallApp, loadRegistry, migrateLegacy, sha256Hex, cmpVer, APPS_DIR } from '/myconnect/stickos/sdk/installer.js';
+import { installPackage, uninstallApp, loadRegistry, migrateLegacy, verifyAndRepair, sha256Hex, cmpVer, APPS_DIR } from '/myconnect/stickos/sdk/installer.js';
 import { unzipSync } from '/myconnect/stickos/lib/fflate.js';
 
 window.__stickosOk = true;
+const CORE_VERSION = typeof __CORE_VERSION__ === 'undefined' ? '0.0.0' : __CORE_VERSION__;
+// Where updates and new apps come from. It's a JSON file in the GitHub repo (raw.githubusercontent.com sends CORS headers).
+const DEFAULT_CATALOG = 'https://raw.githubusercontent.com/ashish-khokhar/sandisk-wireless-apps/main/dist/catalog.json';
 const $ = (id) => document.getElementById(id);
 const fs = new StickFS();
 let reg = { apps: [] };
@@ -76,7 +79,7 @@ $('adUninstall').onclick = async () => {
 };
 
 // --- install ------------------------------------------------------------
-$('menuBtn').onclick = () => { say(''); $('progress').hidden = true; $('installDlg').showModal(); };
+$('menuBtn').onclick = () => { say(''); $('progress').hidden = true; $('installDlg').showModal(); if (!$('catList').children.length) $('catLoad').click(); };
 $('drop').onclick = () => $('pkgInput').click();
 ['dragover', 'dragenter'].forEach((ev) => $('drop').addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.add('over'); }));
 ['dragleave', 'drop'].forEach((ev) => $('drop').addEventListener(ev, (e) => { e.preventDefault(); $('drop').classList.remove('over'); }));
@@ -98,7 +101,7 @@ async function runInstall(bytes) {
 async function installFile(file) { say('Reading ' + file.name + '\u2026'); await runInstall(new Uint8Array(await file.arrayBuffer())); }
 
 // --- catalog (optional; needs internet via the stick's pass-through) ------
-$('catUrl').value = store.get('stickos.catalog') || '';
+$('catUrl').value = store.get('stickos.catalog') || DEFAULT_CATALOG;
 $('catLoad').onclick = async () => {
   const url = $('catUrl').value.trim(); if (!url) return;
   store.set('stickos.catalog', url);
@@ -129,4 +132,58 @@ $('catLoad').onclick = async () => {
   } catch (e) { say('Could not load catalog: ' + e.message, 'err'); }
 };
 
-refresh();
+// --- updates: check the catalog now and then, offer to update the apps and the launcher itself ----------------
+async function fetchCatalog() {
+  const url = store.get('stickos.catalog') || DEFAULT_CATALOG;
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 7000);
+  try {
+    const r = await fetch(url, { cache: 'no-store', signal: ctl.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return { cat: await r.json(), base: new URL(url, location.href) };
+  } finally { clearTimeout(t); }
+}
+async function download(entry, base) {
+  const bytes = new Uint8Array(await (await fetch(new URL(entry.file, base), { cache: 'no-store' })).arrayBuffer());
+  if (entry.sha256 && (await sha256Hex(bytes)) !== entry.sha256) throw new Error(entry.file + ': checksum mismatch, refusing to install');
+  return bytes;
+}
+async function checkUpdates(manual) {
+  const box = $('updates');
+  if (!manual && Date.now() - (+store.get('stickos.lastCheck') || 0) < 3600e3) return; // at most hourly
+  let got; try { got = await fetchCatalog(); } catch (e) { if (manual) { box.hidden = false; box.textContent = 'Could not reach the catalog (' + e.message + '). Your phone needs internet: turn on the stick\'s pass-through.'; } return; }
+  store.set('stickos.lastCheck', String(Date.now()));
+  const { cat, base } = got;
+  const upd = (cat.apps || []).filter((a) => { const h = reg.apps.find((x) => x.id === a.id); return h && cmpVer(a.version, h.version) > 0; });
+  const fresh = (cat.apps || []).filter((a) => !reg.apps.some((x) => x.id === a.id));
+  const coreNew = cat.core && cmpVer(cat.core.version, CORE_VERSION) > 0;
+  box.textContent = '';
+  if (!upd.length && !coreNew && !fresh.length) { if (manual) { box.hidden = false; box.textContent = 'Everything is up to date (StickOS ' + CORE_VERSION + ').'; } else box.hidden = true; return; }
+  box.hidden = false;
+  const parts = [];
+  if (upd.length || coreNew) parts.push('Updates: ' + [...upd.map((a) => `${a.name} ${a.version}`), ...(coreNew ? ['StickOS ' + cat.core.version] : [])].join(', '));
+  if (fresh.length) parts.push('New: ' + fresh.map((a) => a.name).join(', '));
+  const msg = Object.assign(document.createElement('span'), { textContent: parts.join('. ') });
+  box.append(msg);
+  if (upd.length || coreNew) {
+    const go = Object.assign(document.createElement('button'), { textContent: 'Update all', id: 'updAll' });
+    go.onclick = async () => {
+      go.disabled = true;
+      try {
+        for (const a of upd) { msg.textContent = `Updating ${a.name}\u2026`; await installPackage(fs, await download(a, base), { unzipSync }); }
+        if (coreNew) {
+          msg.textContent = 'Updating StickOS\u2026';
+          const files = unzipSync(await download(cat.core, base)); const items = [];
+          for (const [name, bytes] of Object.entries(files)) { if (name.endsWith('/')) continue; await fs.write('/' + name, bytes); items.push({ path: '/' + name, bytes }); }
+          await verifyAndRepair(fs, items);
+          location.reload(); return;
+        }
+        store.set('stickos.lastCheck', '0'); await refresh(); await checkUpdates(true);
+      } catch (e) { msg.textContent = 'Update failed: ' + e.message; go.disabled = false; }
+    };
+    box.append(go);
+  }
+  if (fresh.length) box.append(Object.assign(document.createElement('button'), { textContent: 'Browse new apps', onclick: () => $('menuBtn').click() }));
+}
+$('checkNow').onclick = () => { $('installDlg').close(); checkUpdates(true); };
+
+refresh().then(() => setTimeout(() => checkUpdates(false), 1500));

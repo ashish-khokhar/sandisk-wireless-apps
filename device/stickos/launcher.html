@@ -15,6 +15,7 @@
 </header>
 
 <main id="home">
+  <div id="updates" hidden></div>
   <div id="grid" role="list"></div>
   <p id="empty" hidden>No apps yet. Tap <b>+ Install</b> and choose a <code>.stickapp</code> file.</p>
 </main>
@@ -28,11 +29,12 @@
       <input type="file" id="pkgInput" accept=".stickapp,.zip" hidden>
       <span>Choose a <code>.stickapp</code> file, or drop it here</span>
     </label>
-    <details id="catalogBox">
-      <summary>From a catalog (needs internet)</summary>
+    <details id="catalogBox" open>
+      <summary>From the catalog (needs internet)</summary>
       <p class="hint">Your phone loses internet while on the stick's Wi-Fi unless you enable the stick's internet pass-through in its settings.</p>
-      <div class="row"><input id="catUrl" placeholder="https://you.github.io/stickos/catalog.json" spellcheck="false"><button type="button" id="catLoad">Load</button></div>
+      <div class="row"><input id="catUrl" placeholder="catalog.json URL" spellcheck="false"><button type="button" id="catLoad">Load</button></div>
       <ul id="catList"></ul>
+      <button type="button" id="checkNow">Check for updates now</button>
     </details>
     <div id="progress" hidden><progress id="bar2" max="1" value="0"></progress><small id="plabel"></small></div>
     <p id="msg" role="status"></p>

@@ -18,7 +18,7 @@ function walk(dir, base = dir, out = {}) {
 
 export function packDir(dir) {
   const files = walk(dir);
-  const bytes = zipSync(files, { level: 9 });
+  const bytes = zipSync(files, { level: 9, mtime: 315532800000 }); // fixed timestamp: same input, same bytes, same sha256
   const { manifest } = readPackage(bytes, unzipSync); // validates
   return { bytes, manifest, files: Object.keys(files).length };
 }
