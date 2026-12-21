@@ -49,6 +49,13 @@
   </form>
 </dialog>
 
+<script>
+// If launcher.js is damaged (the stick has been seen to corrupt files) say so instead of showing a blank page.
+addEventListener('error', function (e) {
+  if (window.__stickosOk) return;
+  document.body.insertAdjacentHTML('afterbegin', '<p style="margin:16px;color:#b3261e">StickOS could not start (' + String(e.message || 'script error').replace(/</g, '&lt;') + '). A file on the stick may be damaged. Run stickos-bootstrap.html again; it checks every file after writing.</p>');
+});
+</script>
 <script type="module" src="/myconnect/stickos/launcher.js"></script>
 </body>
 </html>

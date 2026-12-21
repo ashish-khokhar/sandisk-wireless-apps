@@ -30,6 +30,9 @@ You can also run `node tools/deploy.mjs http://172.25.63.1 --app apps/notes --ap
 stick's Wi-Fi. That worked against my mock but not against my real stick (it rejects larger uploads from Node), so
 treat it as best effort.
 
+The installer reads every file back after writing and repairs any the stick damaged (it has been seen to put one
+file's bytes on top of another). If a page is ever blank, run the bootstrap again.
+
 If you change the code, rebuild the bootstrap with `node tools/make-bootstrap.mjs`.
 
 The stick is easily overwhelmed (it closes every connection after one request and chokes on bursts), so what gets

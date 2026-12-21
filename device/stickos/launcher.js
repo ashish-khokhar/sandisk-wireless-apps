@@ -2,6 +2,7 @@ import { StickFS, join } from '/myconnect/stickos/sdk/stick.js';
 import { installPackage, uninstallApp, loadRegistry, migrateLegacy, sha256Hex, cmpVer, APPS_DIR } from '/myconnect/stickos/sdk/installer.js';
 import { unzipSync } from '/myconnect/stickos/lib/fflate.js';
 
+window.__stickosOk = true;
 const $ = (id) => document.getElementById(id);
 const fs = new StickFS();
 let reg = { apps: [] };

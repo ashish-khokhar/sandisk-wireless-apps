@@ -54,10 +54,15 @@ document.getElementById('go').onclick = async (ev) => {
     await fs.list('/'); log('Connected to ' + location.origin);
     const files = fflate.unzipSync(unb64(P.device)); const names = Object.keys(files); let i = 0;
     for (const n of names) { bar.max = names.length; bar.value = i++; log('uploading /' + n + ' (' + files[n].length + ' bytes)'); await fs.write('/' + n, files[n]); }
+    const all = names.map((n) => ({ path: '/' + n, bytes: files[n] }));
     for (const [id, b] of Object.entries(P.apps)) {
       log('installing app ' + id);
-      await installer.installPackage(fs, unb64(b), { unzipSync: fflate.unzipSync });
+      const r = await installer.installPackage(fs, unb64(b), { unzipSync: fflate.unzipSync, onProgress: (d, t, l) => { if (/round/.test(l)) log(l); } });
+      all.push(...r.expected);
     }
+    log('checking every file by reading it back...');
+    const fixed = await installer.verifyAndRepair(fs, all, { onLog: log });
+    log(fixed.length ? 'repaired: ' + fixed.join(', ') : 'all ' + all.length + ' files read back correctly', 'ok');
     bar.value = bar.max;
     log('Done. Open the launcher:', 'ok');
     document.getElementById('log').insertAdjacentHTML('beforeend', '<a href="/myconnect/stickos/launcher.html">/myconnect/stickos/launcher.html</a>\\n');

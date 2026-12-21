@@ -70,6 +70,33 @@ export async function migrateLegacy(fs) {
   }
   return moved;
 }
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+/**
+ * The stick sometimes corrupts files it already holds: a later write can land on top of an older file (seen in the
+ * wild: launcher.js starting with the text of registry.json). So after writing, read everything back and compare;
+ * rewrite whatever differs and check the whole set again, because a rewrite can damage a neighbour.
+ * items: [{ path, bytes }]. Returns the paths that were repaired. Throws if it can't get a clean pass.
+ */
+export async function verifyAndRepair(fs, items, { rounds = 4, onLog = () => {} } = {}) {
+  const repaired = new Set();
+  for (let round = 1; round <= rounds; round++) {
+    const bad = [];
+    for (const it of items) {
+      let got = null;
+      try { got = await fs.readBytes(it.path); } catch { /* missing counts as bad */ }
+      if (!got || !same(got, it.bytes)) bad.push(it);
+    }
+    if (!bad.length) return [...repaired];
+    onLog(`round ${round}: ${bad.length} file(s) did not read back correctly, rewriting`);
+    for (const it of bad) {
+      repaired.add(it.path);
+      await fs.remove(it.path).catch(() => {});
+      await fs.write(it.path, it.bytes);
+    }
+  }
+  throw new Error('The stick keeps returning damaged data for: ' + items.map((i) => i.path).slice(0, 5).join(', ') + '. Try again after restarting the stick.');
+}
+
 export async function saveRegistry(fs, reg) { await fs.writeJSONAtomic(REGISTRY, reg); }
 
 /**
@@ -108,6 +135,9 @@ export async function installPackage(fs, bytes, { unzipSync, onProgress = () => 
     await fs.removeAll(stage).catch(() => {});
     throw e;
   }
+  // read back what we just installed (see verifyAndRepair)
+  const expected = names.map((name) => ({ path: join(final, name), bytes: files[name] }));
+  await verifyAndRepair(fs, expected, { onLog: (m) => onProgress(done, names.length, m) });
   const entry = {
     id: manifest.id, name: manifest.name, version: manifest.version, entry: manifest.entry,
     icon: manifest.icon || null, description: manifest.description || '', permissions: manifest.permissions || [],
@@ -116,7 +146,11 @@ export async function installPackage(fs, bytes, { unzipSync, onProgress = () => 
   const fresh = await loadRegistry(fs); // re-read: someone else may have installed meanwhile
   fresh.apps = fresh.apps.filter((a) => a.id !== entry.id).concat(entry).sort((a, b) => a.name.localeCompare(b.name));
   await saveRegistry(fs, fresh);
-  return { manifest, upgraded: !!cur, from: cur?.version };
+  // the registry write is the one most likely to land on top of something: check the app files again, and the registry itself
+  await verifyAndRepair(fs, expected, { onLog: (m) => onProgress(done, names.length, m) });
+  const back = await loadRegistry(fs);
+  if (!back.apps.some((a) => a.id === entry.id)) await saveRegistry(fs, fresh);
+  return { manifest, upgraded: !!cur, from: cur?.version, expected };
 }
 
 export async function uninstallApp(fs, id, { keepData = true } = {}) {

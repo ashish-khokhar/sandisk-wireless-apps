@@ -9,7 +9,7 @@ import { startMock } from '../tools/mock-stick.mjs';
 import { deploy } from '../tools/deploy.mjs';
 import { packDir } from '../tools/pack.mjs';
 import { StickFS, appStorage, normPath, stickDate } from '../device/stickos/sdk/stick.js';
-import { installPackage, uninstallApp, loadRegistry, readPackage, sha256Js, migrateLegacy } from '../device/stickos/sdk/installer.js';
+import { installPackage, uninstallApp, loadRegistry, readPackage, sha256Js, migrateLegacy, verifyAndRepair } from '../device/stickos/sdk/installer.js';
 
 let n = 0;
 const ok = (name) => console.log(`  ok ${++n} ${name}`);
@@ -53,6 +53,14 @@ async function suite(label, mockOpts) {
     const notes = new StickFS({ origin }).scope('/stickos/appdata/notes');
     await notes.writeJSON('/n1.json', { a: 1 }); assert.deepEqual(await notes.readJSON('/n1.json'), { a: 1 });
     await assert.rejects(() => notes.readText('/../../stickos/apps/notes/manifest.json'), /\.\./);
+    { // the stick has been seen to put one file's bytes on top of another: verifyAndRepair must notice and fix it
+      const good = new TextEncoder().encode('console.log("hello from launcher");'.repeat(20));
+      await sfs.write('/stickos/vtest.js', good);
+      const onDisk = path.join(mock.root, 'stickos/vtest.js');
+      fs.writeFileSync(onDisk, Buffer.concat([Buffer.from('{"apps":[]}'), fs.readFileSync(onDisk).subarray(11)]));
+      const fixed = await verifyAndRepair(sfs, [{ path: '/stickos/vtest.js', bytes: good }]);
+      assert.deepEqual(fixed, ['/stickos/vtest.js']); assert.equal(fs.readFileSync(onDisk).toString(), Buffer.from(good).toString()); await sfs.remove('/stickos/vtest.js'); ok('damaged file is detected and rewritten');
+    }
     { // legacy layout (/apps, /appdata at the drive root) is moved under /stickos
       await sfs.write('/appdata/old/a.json', '{}'); await sfs.write('/apps/old/index.html', 'x');
       const mv = await migrateLegacy(sfs);

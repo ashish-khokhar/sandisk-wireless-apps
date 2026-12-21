@@ -33,6 +33,11 @@ Rows look like this:
 - `PUT` bodies of about 2 KB or more sent from Node's `fetch` get an immediate 500, while small ones are fine. Browser
   XHR uploads of any size work (the stock UI uploads gigabytes). I never found the cause; my guess is how the request is
   split into packets. That's why the installer runs in the browser (`dist/stickos-bootstrap.html`).
+- **The stick can corrupt files it already holds.** In one capture, `launcher.js` as served began with the text of
+  `registry.json`, i.e. a later small write landed on top of an older file. It happened right after reinstalling over an
+  existing install. I don't know the exact trigger (overwriting, deleting or moving files all look suspicious), so the
+  installer reads every file back after writing, rewrites anything that differs, and repeats the check because a
+  rewrite can damage a neighbour (`verifyAndRepair` in `installer.js`).
 - Every request is slow, roughly 150 ms to 2 s, so the SDK sends one at a time.
 - Browsers treat the stick as an insecure origin: no `crypto.subtle`, no service workers, no PWA install.
   `crypto.getRandomValues`, IndexedDB and localStorage work.
