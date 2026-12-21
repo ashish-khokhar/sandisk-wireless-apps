@@ -104,7 +104,7 @@ final class Updater {
             out["apps"] = (cat["apps"] as? [[String: Any]] ?? []).map { a -> [String: Any] in
                 let id = a["id"] as? String ?? "", av = a["version"] as? String ?? ""
                 let inst = have.first { ($0["id"] as? String) == id }?["version"] as? String
-                return ["id": id, "name": a["name"] ?? id, "available": av, "installed": inst ?? NSNull(), "isNew": inst == nil, "update": inst != nil && Self.cmp(av, inst) > 0]
+                return ["id": id, "name": a["name"] ?? id, "available": av, "installed": inst.map { $0 as Any } ?? NSNull(), "isNew": inst == nil, "update": inst != nil && Self.cmp(av, inst) > 0]
             }
         } catch {
             out["error"] = "Couldn't check for updates: \(error.localizedDescription)"

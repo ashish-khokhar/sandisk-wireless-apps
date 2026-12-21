@@ -187,16 +187,18 @@ final class StickLink {
 
     func stateJSON() -> String {
         var o: [String: Any] = ["phase": phase, "allowThirdParty": allowThirdParty, "steps": steps, "platform": "ios"]
-        o["via"] = via ?? NSNull(); o["host"] = host ?? NSNull(); o["message"] = message ?? NSNull()
+        o["via"] = Self.orNull(via); o["host"] = Self.orNull(host); o["message"] = Self.orNull(message)
         if let i = info, let data = try? JSONEncoder().encode(i), let obj = try? JSONSerialization.jsonObject(with: data) { o["stick"] = obj } else { o["stick"] = NSNull() }
         if d.bool(forKey: "stick.setup") {
-            o["saved"] = ["mac": d.string(forKey: "stick.mac") ?? NSNull(), "ssid": d.string(forKey: "stick.ssid") ?? NSNull(),
-                          "homeIp": d.string(forKey: "stick.homeIp") ?? NSNull(), "hasPassword": Keychain.get("wifi") != nil] as [String: Any]
+            o["saved"] = ["mac": Self.orNull(d.string(forKey: "stick.mac")), "ssid": Self.orNull(d.string(forKey: "stick.ssid")),
+                          "homeIp": Self.orNull(d.string(forKey: "stick.homeIp")), "hasPassword": Keychain.get("wifi") != nil] as [String: Any]
         } else { o["saved"] = NSNull() }
         o["needSsid"] = (d.string(forKey: "stick.ssid") ?? "").isEmpty
         let data = (try? JSONSerialization.data(withJSONObject: o)) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
     }
+
+    private static func orNull(_ s: String?) -> Any { s.map { $0 as Any } ?? NSNull() }
 
     /// The phone's IPv4 address on Wi-Fi (en0).
     static func wifiAddress() -> String? {
