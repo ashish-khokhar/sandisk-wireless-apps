@@ -2,3 +2,10 @@ node_modules/
 .mockstick/
 test/fixtures/
 build/stage/
+mobile/android/app/src/main/assets/www/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+*.jks
+*.keystore

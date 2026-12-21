@@ -9,6 +9,10 @@ const DEFAULT_CATALOG = 'https://raw.githubusercontent.com/ashish-khokhar/sandis
 const $ = (id) => document.getElementById(id);
 const fs = new StickFS();
 let reg = { apps: [] };
+// Inside the StickOS phone app the built-in apps come from the app itself (signed, can't be tampered with on the
+// network); the app also owns updates and the connection. window.StickNative is how it talks to us.
+const NATIVE = window.StickNative || null;
+const native = (name, ...a) => { try { return JSON.parse(NATIVE[name](...a)); } catch { return null; } };
 
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -18,7 +22,12 @@ const store = {
 function say(text, kind = '') { const m = $('msg'); m.textContent = text; m.className = kind; }
 
 async function refresh() {
-  try { if (new URLSearchParams(location.search).has('migrate')) { const m = await migrateLegacy(fs); say(m.length ? `Moved ${m.length} old folder(s) into /stickos.` : 'Nothing to move.'); } reg = await loadRegistry(fs); } catch (e) { say('Cannot read the app list: ' + e.message, 'err'); }
+  if (NATIVE) {
+    const info = native('appInfo') || { apps: [] }; const st = native('getState') || {};
+    let fromStick = [];
+    if (st.allowThirdParty) { try { fromStick = (await loadRegistry(fs)).apps.filter((a) => !info.apps.some((t) => t.id === a.id)).map((a) => ({ ...a, untrusted: true })); } catch { /* stick unreachable */ } }
+    reg = { apps: [...info.apps, ...fromStick] };
+  } else try { if (new URLSearchParams(location.search).has('migrate')) { const m = await migrateLegacy(fs); say(m.length ? `Moved ${m.length} old folder(s) into /stickos.` : 'Nothing to move.'); } reg = await loadRegistry(fs); } catch (e) { say('Cannot read the app list: ' + e.message, 'err'); }
   const grid = $('grid');
   grid.textContent = '';
   for (const a of reg.apps) {
@@ -26,7 +35,8 @@ async function refresh() {
     t.className = 'tile'; t.setAttribute('role', 'listitem'); t.tabIndex = 0;
     const icon = a.icon ? (() => { const i = document.createElement('img'); i.alt = ''; i.dataset.src = `/myconnect${APPS_DIR}/${a.id}/${a.icon}`; return i; })()
       : Object.assign(document.createElement('div'), { className: 'ph', textContent: a.name[0].toUpperCase() });
-    const n = Object.assign(document.createElement('span'), { className: 'n', textContent: a.name });
+    const n = Object.assign(document.createElement('span'), { className: 'n', textContent: a.name + (a.untrusted ? ' \u26A0' : '') });
+    if (a.untrusted) t.title = 'Installed on the stick, not verified by the app';
     const more = Object.assign(document.createElement('button'), { className: 'more', textContent: '\u22EF', title: 'Details' });
     more.onclick = (e) => { e.stopPropagation(); showApp(a); };
     t.append(icon, n, more);
@@ -106,8 +116,11 @@ function reopenFromHash() {
 let current = null;
 function showApp(a) {
   current = a;
+  $('adUninstall').hidden = !!(NATIVE && !a.untrusted);
   $('adName').textContent = `${a.name} ${a.version}`;
   $('adInfo').textContent = (a.description || '') + (a.permissions?.length ? `  Declares: ${a.permissions.join(', ')}` : '');
+  if (NATIVE && !a.untrusted) $('adInfo').textContent += '  Built into the StickOS app; it updates from Settings \u2192 Updates.';
+  $('adData').parentElement.hidden = !!(NATIVE && !a.untrusted);
   $('adData').checked = false;
   $('appDlg').showModal();
 }
@@ -259,4 +272,15 @@ $('repairCore').onclick = async () => {
   catch (e) { say('Reinstall failed: ' + e.message, 'err'); }
 };
 
-refresh().then(() => { reopenFromHash(); setTimeout(() => checkUpdates(false), 1500); });
+if (NATIVE) {
+  // The app handles updates and the connection: the + Install and refresh buttons open its settings instead.
+  const toSettings = () => { try { sessionStorage.setItem('stickos.return', location.href); } catch { /* ignore */ } location.assign('/_app/index.html#settings'); };
+  $('menuBtn').textContent = 'Settings'; $('menuBtn').onclick = toSettings; $('updBtn').hidden = true;
+  // stick lost while using an app: go to the reconnect screen, and come back to the same place afterwards
+  window.__stickEvent = (name, data) => {
+    if (name === 'state' && data && data.phase !== 'connected') { try { sessionStorage.setItem('stickos.return', location.href); } catch { /* ignore */ } location.replace('/_app/index.html'); }
+  };
+  const st = native('getState');
+  if (st && st.phase !== 'connected') window.__stickEvent('state', st);
+  refresh().then(reopenFromHash);
+} else refresh().then(() => { reopenFromHash(); setTimeout(() => checkUpdates(false), 1500); });

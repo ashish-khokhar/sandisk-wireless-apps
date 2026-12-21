@@ -1,0 +1,75 @@
+name: android
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', 'device/**', 'apps/**', 'tools/**', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KS_B64: ${{ secrets.STICKOS_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: Test the web apps and the app's local server
+        run: |
+          npm test
+          node tools/build-mobile.mjs
+          mkdir -p build/jtest
+          javac -d build/jtest mobile/android/app/src/main/java/com/ashishkhokhar/stickos/core/*.java mobile/test/*.java
+          java -cp build/jtest ServerTests mobile/android/app/src/main/assets/www
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+
+      - name: Signing key
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/stickos.jks"
+            echo "SIGNED=release" >> "$GITHUB_ENV"
+          else
+            # No key in the repo secrets yet: sign with a throwaway key so the APK can still be tried out.
+            keytool -genkeypair -keystore "$RUNNER_TEMP/stickos.jks" -storetype PKCS12 -alias stickos -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass temporary -keypass temporary -dname "CN=StickOS test build"
+            echo "SIGNED=temporary" >> "$GITHUB_ENV"
+          fi
+          echo "STICKOS_KEYSTORE=$RUNNER_TEMP/stickos.jks" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        env:
+          STICKOS_KEYSTORE_PASSWORD: ${{ secrets.STICKOS_KEYSTORE_PASSWORD || 'temporary' }}
+          STICKOS_KEY_PASSWORD: ${{ secrets.STICKOS_KEYSTORE_PASSWORD || 'temporary' }}
+          STICKOS_KEY_ALIAS: ${{ secrets.STICKOS_KEY_ALIAS || 'stickos' }}
+        run: gradle -p mobile/android assembleRelease --no-daemon --stacktrace
+
+      - name: Name it
+        run: |
+          VERSION=$(grep '^versionName=' mobile/version.properties | cut -d= -f2)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          SUFFIX=$([ "$SIGNED" = release ] && echo "" || echo "-test")
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk "StickOS-$VERSION$SUFFIX.apk"
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "StickOS-$VERSION$SUFFIX.apk" | head -3 || true
+          ls -la StickOS-*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StickOS-apk
+          path: StickOS-*.apk
+
+      - name: Publish a release for a new version
+        if: env.SIGNED == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="app-v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already released"; exit 0; fi
+          gh release create "$TAG" "StickOS-$VERSION.apk" --title "StickOS app $VERSION" \
+            --notes "Android app for the SanDisk Connect Wireless Stick. Download StickOS-$VERSION.apk on your phone and open it to install (allow installs from your browser when Android asks)."

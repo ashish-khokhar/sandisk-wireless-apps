@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- the stick: body, connector, Wi-Fi arcs -->
+    <path android:fillColor="#FFFFFF" android:pathData="M45,30 h18 a4,4 0 0 1 4,4 v42 a4,4 0 0 1 -4,4 h-18 a4,4 0 0 1 -4,-4 v-42 a4,4 0 0 1 4,-4 z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M48,24 h12 a2,2 0 0 1 2,2 v5 h-16 v-5 a2,2 0 0 1 2,-2 z" />
+    <path android:strokeColor="#C8102E" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M46,50 a12,12 0 0 1 16,0" />
+    <path android:strokeColor="#C8102E" android:strokeWidth="3" android:strokeLineCap="round" android:fillColor="#00000000" android:pathData="M49.5,55 a7,7 0 0 1 9,0" />
+    <path android:fillColor="#C8102E" android:pathData="M54,58 m-2.5,0 a2.5,2.5 0 1 0 5,0 a2.5,2.5 0 1 0 -5,0" />
+</vector>

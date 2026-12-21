@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="StickOS" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#C8102E</item>
+        <item name="android:colorPrimary">#C8102E</item>
+        <item name="android:colorPrimaryDark">#9E0C24</item>
+    </style>
+</resources>
