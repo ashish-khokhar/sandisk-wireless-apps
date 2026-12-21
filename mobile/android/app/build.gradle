@@ -51,6 +51,7 @@ android {
         noCompress 'html', 'js', 'css', 'json', 'svg'
         // The default pattern also drops every folder whose name starts with "_", which silently left the app's own
         // screens (assets/www/_app) out of the APK. Same list as the default, minus "<dir>_*".
-        ignoreAssetsPatterns = ['!.svn', '!.git', '!.ds_store', '!*.scc', '.*', '!CVS', '!thumbs.db', '!picasa.ini', '!*~']
+        ignoreAssetsPatterns.clear()
+        ignoreAssetsPatterns.addAll(['!.svn', '!.git', '!.ds_store', '!*.scc', '.*', '!CVS', '!thumbs.db', '!picasa.ini', '!*~'])
     }
 }
