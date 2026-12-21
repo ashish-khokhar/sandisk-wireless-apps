@@ -19,6 +19,9 @@ jobs:
         working-directory: mobile/ios
         run: |
           xcodegen
+          set +e
           xcodebuild -project StickOS.xcodeproj -scheme StickOS -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -40
-          test "${PIPESTATUS[0]}" -eq 0
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build > build.log 2>&1
+          status=$?
+          grep -E "error:|warning: .*StickOS/|BUILD (SUCCEEDED|FAILED)" build.log | sort -u | head -80
+          exit $status

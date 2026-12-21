@@ -47,6 +47,12 @@ file. Vault loads in two requests instead of about fifteen.
 If you installed an early version that put `apps/` and `appdata/` at the drive root, open
 `launcher.html?migrate` once to move them into `/stickos`.
 
+## Phone app
+
+`mobile/` has an Android app (and an iOS project) that finds the stick on your home Wi-Fi, or joins the stick's own
+Wi-Fi when it isn't there, and opens StickOS. It serves the built-in apps from inside the app, so nobody on the network
+can tamper with them. Install the APK from this repo's Releases page. See [mobile/README.md](mobile/README.md).
+
 ## Stick Manager
 
 Folder `apps/drive` (the app id stays `drive`, so installed copies update in place).
