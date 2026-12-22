@@ -350,7 +350,21 @@ function menu() {
   setTimeout(() => document.addEventListener('pointerdown', function f(ev) { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('pointerdown', f, true); } }, true), 0);
 }
 $('btnMenu').onclick = menu; $('btnLock').onclick = () => lockNow(); $('btnSave').onclick = () => save(); $('btnAdd').onclick = () => editEntry(null);
-$('btnTree').onclick = () => $('tree').classList.toggle('open');
+// The groups button: on a phone-sized window it slides the groups list over the entries; on a wide window (where the
+// list is always there) it hides or shows it, and the choice is remembered.
+const narrow = matchMedia('(max-width:820px)');
+const syncTreeBtn = () => { const t = $('tree'); $('btnTree').setAttribute('aria-expanded', String(narrow.matches ? t.classList.contains('open') : !t.classList.contains('collapsed'))); };
+$('tree').classList.toggle('collapsed', !!PREF.treeHidden);
+$('btnTree').onclick = (e) => {
+  e.stopPropagation();
+  const t = $('tree');
+  if (narrow.matches) t.classList.toggle('open');
+  else { PREF.treeHidden = t.classList.toggle('collapsed'); savePrefs(); }
+  syncTreeBtn();
+};
+document.addEventListener('click', (e) => { const t = $('tree'); if (narrow.matches && t.classList.contains('open') && !t.contains(e.target)) { t.classList.remove('open'); syncTreeBtn(); } });
+narrow.addEventListener('change', () => { $('tree').classList.remove('open'); syncTreeBtn(); });
+syncTreeBtn();
 $('q').oninput = () => { view.q = $('q').value; view.entry = null; renderList(); renderDetail(); };
 document.addEventListener('visibilitychange', () => { if (S && document.visibilityState === 'visible') sync(true).catch(() => {}); });
 showLock();

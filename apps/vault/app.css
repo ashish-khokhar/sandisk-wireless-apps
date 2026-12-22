@@ -13,6 +13,7 @@ textarea{resize:vertical;min-height:70px}label{display:block;font-size:.8rem;opa
 header{display:flex;gap:6px;align-items:center;padding:8px;border-bottom:1px solid var(--line)}header #q{flex:1;min-width:60px}#state{min-width:70px;text-align:right}
 #cols{flex:1;display:flex;min-height:0}
 #tree{width:220px;overflow:auto;border-right:1px solid var(--line);padding:6px}
+@media(min-width:821px){#tree.collapsed{display:none}}
 #list{width:320px;overflow:auto;border-right:1px solid var(--line)}
 #detail{flex:1;overflow:auto;padding:14px 18px;min-width:0}
 .node{display:flex;align-items:center;gap:4px;padding:5px 6px;border-radius:7px;cursor:pointer;white-space:nowrap;overflow:hidden}
