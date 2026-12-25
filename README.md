@@ -154,6 +154,14 @@ To use your own fork, change `DEFAULT_CATALOG` in `device/stickos/launcher.js` o
 - Someone on the Wi-Fi could also overwrite an app's JavaScript. For anything sensitive, a native app that carries its
   own code and uses the stick only as encrypted storage is the safer design.
 
+## Card test
+
+`tools/card-test.html` checks that the stick saves files over Wi-Fi without damaging them, like H2testw does over
+USB. Copy it to the card, open `http://172.25.63.1/myconnect/card-test.html`, and it writes numbered test files, reads
+them all back, and checks that a sample of your own files didn't change meanwhile. If a block comes back wrong, it
+says whose data it holds. I wrote it after my stick, with a 1 TB card, started saving new files over old ones. Back
+the card up before running it.
+
 ## Development
 
     npm install

@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Card test</title>
+<style>
+:root{color-scheme:light dark;--line:#8885;--acc:#1d4ed8;--bad:#c0392b;--ok:#15803d;--warn:#b45309;--bg2:#8881}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px}
+h1{margin:4px 0 2px;font-size:1.5rem}h2{font-size:1.05rem;margin:0 0 8px}
+.muted{opacity:.7;font-size:.88rem}.card{border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.warn{border-color:var(--warn)}.warn b{color:var(--warn)}
+label{display:block;font-size:.82rem;opacity:.8;margin:10px 0 3px}
+select,input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 14px}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:10px 0 0;font-size:.9rem;opacity:1}.chk input{margin-top:3px}
+button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px 14px;background:none;color:inherit;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}button:disabled{opacity:.45;cursor:default}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.bar{height:10px;border-radius:5px;background:var(--bg2);overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px}.stats div{background:var(--bg2);border-radius:8px;padding:6px 9px}
+.stats b{display:block;font-size:1.1rem}.stats small{opacity:.7;font-size:.75rem}
+#verdict{font-size:1.15rem;font-weight:650;padding:12px 14px;border-radius:10px;margin:12px 0}
+#verdict.ok{background:#15803d22;color:var(--ok)}#verdict.bad{background:#c0392b22;color:var(--bad)}#verdict.info{background:var(--bg2)}
+table{width:100%;border-collapse:collapse;font-size:.85rem}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td.bad{color:var(--bad);font-weight:600}
+#log{font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;max-height:280px;overflow:auto;white-space:pre-wrap;background:var(--bg2);border-radius:8px;padding:8px}
+</style></head>
+<body><main>
+<h1>Card test</h1>
+<p class="muted">Checks that the stick saves files over Wi-Fi without damaging them, the way H2testw does over USB. It writes test
+files whose every 4 KB block is numbered, reads them all back, and checks that a sample of your own files on the card
+didn't change while it ran.</p>
+
+<div class="card warn"><b>Back up the card first.</b> If the stick does have a problem with this card, writing these
+test files can damage files that are already on it. That's exactly what this test is looking for, and why it checks
+your own files too.</div>
+
+<div class="card" id="cardInfo"><span class="muted">Reading the stick…</span></div>
+
+<div class="card" id="setup">
+  <h2>Test</h2>
+  <div class="grid">
+    <div><label for="total">Amount to write</label>
+      <select id="total">
+        <option value="64">64 MB (a few minutes)</option>
+        <option value="256" selected>256 MB</option>
+        <option value="1024">1 GB</option>
+        <option value="4096">4 GB</option>
+        <option value="16384">16 GB</option>
+        <option value="free">All free space (days over Wi-Fi)</option>
+      </select></div>
+    <div><label for="bigsize">Size of each big file</label>
+      <select id="bigsize"><option value="1">1 MB</option><option value="4" selected>4 MB</option><option value="16">16 MB</option></select></div>
+    <div><label for="small">Small files first</label>
+      <select id="small"><option value="0">None</option><option value="100">100</option><option value="300" selected>300</option><option value="1000">1000</option></select></div>
+    <div><label for="canary">Your own files to watch</label>
+      <select id="canary"><option value="0">None</option><option value="50">Up to 50 (≤ 40 MB)</option><option value="200" selected>Up to 200 (≤ 120 MB)</option></select></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="recheck" checked> While writing, keep re-reading earlier test files, so damage is caught at the moment it happens (slower)</label>
+  <div class="btns">
+    <button class="pri" id="btnStart">Start test</button>
+    <button id="btnStop" disabled>Stop</button>
+    <button id="btnVerify">Verify an earlier test again</button>
+    <button id="btnDelete">Delete test files</button>
+  </div>
+  <p class="muted">Test files go in <code>/card-test/</code> on the card. Keep this page open and the screen on until it finishes.</p>
+</div>
+
+<div class="card" id="run" hidden>
+  <h2 id="phase">…</h2>
+  <div class="bar"><i id="bar"></i></div>
+  <div class="stats">
+    <div><small>Written</small><b id="sWritten">0</b></div>
+    <div><small>Write speed</small><b id="sWspeed">–</b></div>
+    <div><small>Read back</small><b id="sRead">0</b></div>
+    <div><small>Read speed</small><b id="sRspeed">–</b></div>
+    <div><small>Damaged test files</small><b id="sBad">0</b></div>
+    <div><small>Your files changed</small><b id="sCanBad">0</b></div>
+    <div><small>Time left</small><b id="sEta">–</b></div>
+  </div>
+  <div id="verdict" hidden></div>
+  <div id="problems" hidden><h2>Problems</h2><table><thead><tr><th>File</th><th>What came back</th></tr></thead><tbody id="probRows"></tbody></table></div>
+</div>
+
+<div class="card"><h2>Log</h2><div id="log"></div></div>
+</main>
+<script>
+'use strict';
+// ---------------------------------------------------------------------------------------------------------------
+// The stick's file API: GET /myconnect/<path> (a folder answers with an HTML table), PUT to write, MKCOL for a
+// folder, DELETE. No query strings: the stick answers 404 to a folder URL with one. One request at a time.
+// ---------------------------------------------------------------------------------------------------------------
+const ROOT = '/myconnect';
+const TEST_DIR = '/card-test';
+const BLOCK = 4096;
+const MAGIC = 0x54535443; // "CTST" little-endian
+const $ = (id) => document.getElementById(id);
+const enc = (p) => ROOT + p.split('/').map(encodeURIComponent).join('/');
+const join = (a, b) => (a === '/' ? '' : a) + '/' + b;
+const unesc = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const MB = 1024 * 1024;
+const fmtMB = (b) => b >= 1024 * MB ? (b / 1024 / MB).toFixed(2) + ' GB' : (b / MB).toFixed(b < 10 * MB ? 2 : 1) + ' MB';
+const fmtTime = (s) => !isFinite(s) ? '–' : s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let abort = null;
+function log(msg, cls) { const d = $('log'); const line = document.createElement('div'); line.textContent = new Date().toLocaleTimeString() + '  ' + msg; if (cls) line.style.color = `var(--${cls})`; d.append(line); d.scrollTop = d.scrollHeight; }
+
+async function req(method, path, { body, ok = [200, 201, 204], tries = 3 } = {}) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    if (abort && abort.signal.aborted) throw new Error('stopped');
+    try {
+      const r = await fetch(enc(path), { method, body, cache: 'no-store', headers: body ? { 'Content-Type': 'application/octet-stream' } : {}, signal: abort ? abort.signal : undefined });
+      if (ok.includes(r.status)) return r;
+      const e = new Error(`${method} ${path} answered ${r.status}`); e.status = r.status;
+      if (r.status < 500) throw e;
+      last = e;
+    } catch (e) {
+      if (e.name === 'AbortError' || e.message === 'stopped') throw new Error('stopped');
+      if (e.status && e.status < 500) throw e;
+      last = e;
+    }
+    await sleep(500 * (i + 1));
+  }
+  throw last;
+}
+async function list(path) {
+  const r = await req('GET', path === '/' ? '/' : path + '/');
+  const html = await r.text(), out = [];
+  const re = /<tr size="(-?\d+)" date="([^"]*)">\s*<td[^>]*><\/td>\s*<td[^>]*>\s*<a href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    const size = +m[1]; if (size === -2) continue;
+    const name = unesc(m[4].trim());
+    out.push({ name, path: join(path, name), dir: size === -1, size: size === -1 ? 0 : size, href: unesc(m[3]) });
+  }
+  return out;
+}
+async function readBytes(path) { return new Uint8Array(await (await req('GET', path)).arrayBuffer()); }
+async function mkdir(path) { try { await req('MKCOL', path, { ok: [200, 201, 204, 405] }); } catch (e) { if (e.status !== 409) throw e; } }
+async function put(path, bytes) { await req('PUT', path, { body: bytes }); }
+async function del(path) { try { await req('DELETE', path, { ok: [200, 204, 404] }); } catch (e) { log('could not delete ' + path + ': ' + e.message, 'warn'); } }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Test data. Every 4 KB block starts with: "CTST", run id, file number, block number, file size. The rest is
+// pseudo-random, seeded from those numbers. So when a block comes back wrong, its header says whose data it is.
+// ---------------------------------------------------------------------------------------------------------------
+function fillBlock(view, off, len, run, file, block, size) {
+  let x = (run ^ Math.imul(file + 1, 0x9E3779B1) ^ Math.imul(block + 1, 0x85EBCA77)) >>> 0 || 0x1234567;
+  const hdr = [MAGIC, run, file, block, size];
+  for (let i = 0; i < len; i += 4) {
+    let w;
+    if (i < 20) w = hdr[i >> 2];
+    else { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; w = x; }
+    if (i + 4 <= len) view.setUint32(off + i, w, true);
+    else for (let k = 0; k < len - i; k++) view.setUint8(off + i + k, (w >>> (8 * k)) & 255);
+  }
+}
+function makeFile(run, file, size) {
+  const buf = new Uint8Array(size), v = new DataView(buf.buffer);
+  for (let b = 0, off = 0; off < size; b++, off += BLOCK) fillBlock(v, off, Math.min(BLOCK, size - off), run, file, b, size);
+  return buf;
+}
+/** null if the bytes are right, else a plain description of the first wrong block. */
+function checkFile(got, run, file, size, nameOf) {
+  if (got.length !== size) {
+    if (got.length === 0) return 'empty file (expected ' + fmtMB(size) + ')';
+    if (got.length < size) return `only ${got.length} of ${size} bytes came back`;
+    return `${got.length} bytes came back, expected ${size}`;
+  }
+  const want = makeFile(run, file, size);
+  let first = -1, bad = 0;
+  for (let off = 0; off < size; off += BLOCK) {
+    const end = Math.min(size, off + BLOCK);
+    let same = true;
+    for (let i = off; i < end; i++) if (got[i] !== want[i]) { same = false; break; }
+    if (!same) { bad++; if (first < 0) first = off; }
+  }
+  if (first < 0) return null;
+  const v = new DataView(got.buffer, got.byteOffset, got.byteLength);
+  const blocks = Math.ceil(size / BLOCK);
+  let what;
+  if (size - first >= 20 && v.getUint32(first, true) === MAGIC) {
+    const r = v.getUint32(first + 4, true), f = v.getUint32(first + 8, true), b = v.getUint32(first + 12, true);
+    what = r === run ? `holds data from ${nameOf(f)}, block ${b}` : `holds data from an earlier test run (${r.toString(16)}), file ${f}, block ${b}`;
+    if (r === run && f === file) what = `holds its own block ${b} in the wrong place`;
+  } else {
+    let zero = true; for (let i = first; i < Math.min(size, first + BLOCK); i++) if (got[i]) { zero = false; break; }
+    what = zero ? 'reads back as zeros' : 'holds something else (not test data: probably one of your files)';
+  }
+  return `${bad} of ${blocks} blocks wrong, first at ${fmtMB(first)}: ${what}`;
+}
+
+// Quick non-cryptographic hash for watching your own files (this page runs over plain http, so no WebCrypto).
+function hash(bytes) {
+  let h1 = 0x811c9dc5, h2 = 0x01000193 ^ bytes.length;
+  for (let i = 0; i < bytes.length; i++) { h1 = Math.imul(h1 ^ bytes[i], 16777619); h2 = Math.imul(h2 + bytes[i], 0x9E3779B1) ^ (h2 >>> 15); }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Card info
+// ---------------------------------------------------------------------------------------------------------------
+let card = null;
+async function readCard() {
+  try {
+    const x = await (await fetch('/settings.xml', { cache: 'no-store' })).text();
+    const tag = (x.match(/<card [^>]*>/) || [''])[0];
+    const a = (k) => (tag.match(new RegExp(`\\b${k}="([^"]*)"`)) || [])[1];
+    const unit = +a('blocksize') || 512;
+    card = { free: +a('free') * unit, total: +a('total') * unit, format: a('format'), label: a('label'), status: a('status'),
+      fw: (x.match(/<version>([^<]*)/) || [])[1], model: (x.match(/<model>([^<]*)/) || [])[1] };
+    $('cardInfo').innerHTML = '';
+    const p = document.createElement('div');
+    p.innerHTML = `<b></b><div class="muted"></div>`;
+    p.firstChild.textContent = `${card.label || 'Card'}: ${fmtMB(card.free)} free of ${fmtMB(card.total)}`;
+    p.lastChild.textContent = `${(card.format || '').toUpperCase()} · ${card.status || ''} · stick ${card.model || ''}, firmware ${card.fw || '?'}`;
+    $('cardInfo').append(p);
+  } catch (e) { $('cardInfo').textContent = 'Couldn’t read the stick’s settings: ' + e.message + '. Open this page from the stick.'; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Running a test
+// ---------------------------------------------------------------------------------------------------------------
+const S = {};
+function resetStats() {
+  Object.assign(S, { written: 0, read: 0, wTime: 0, rTime: 0, bad: new Map(), canBad: 0, total: 0, done: 0, t0: performance.now() });
+  $('probRows').textContent = ''; $('problems').hidden = true; $('verdict').hidden = true; $('run').hidden = false;
+}
+function show(phase) {
+  if (phase) $('phase').textContent = phase;
+  $('sWritten').textContent = fmtMB(S.written); $('sRead').textContent = fmtMB(S.read);
+  $('sWspeed').textContent = S.wTime > 0.5 ? fmtMB(S.written / S.wTime) + '/s' : '–';
+  $('sRspeed').textContent = S.rTime > 0.5 ? fmtMB(S.read / S.rTime) + '/s' : '–';
+  const testBad = [...S.bad.keys()].filter((k) => !k.startsWith('Your file')).length;
+  $('sBad').textContent = testBad; $('sCanBad').textContent = S.canBad;
+  $('sBad').style.color = testBad ? 'var(--bad)' : ''; $('sCanBad').style.color = S.canBad ? 'var(--bad)' : '';
+  const frac = S.total ? Math.min(1, S.done / S.total) : 0;
+  $('bar').style.width = (frac * 100).toFixed(1) + '%';
+  const el = (performance.now() - S.t0) / 1000;
+  $('sEta').textContent = frac > 0.01 && frac < 1 ? fmtTime(el / frac - el) : frac >= 1 ? 'done' : '–';
+}
+function problem(name, what) {
+  if (S.bad.get(name) === what) return;
+  const fresh = !S.bad.has(name); S.bad.set(name, what);
+  if (fresh) { const tr = document.createElement('tr'); tr.dataset.n = name; tr.innerHTML = '<td></td><td class="bad"></td>'; $('probRows').append(tr); }
+  const tr = [...$('probRows').children].find((t) => t.dataset.n === name);
+  tr.firstChild.textContent = name; tr.lastChild.textContent = what;
+  $('problems').hidden = false; log(name + ': ' + what, 'bad');
+}
+
+async function timedPut(path, bytes) { const t = performance.now(); await put(path, bytes); S.wTime += (performance.now() - t) / 1000; S.written += bytes.length; }
+async function timedRead(path) { const t = performance.now(); const b = await readBytes(path); S.rTime += (performance.now() - t) / 1000; S.read += b.length; return b; }
+
+/** Read one test file back and record whether it's right. */
+async function verifyOne(m, f, nameOf) {
+  let got;
+  try { got = await timedRead(join(m.dir, f.name)); }
+  catch (e) { if (e.message === 'stopped') throw e; problem(f.name, e.status === 404 ? 'missing: the stick says it isn’t there' : 'couldn’t be read: ' + e.message); return false; }
+  const what = checkFile(got, m.run, f.idx, f.size, nameOf);
+  if (what) { problem(f.name, what); return false; }
+  return true;
+}
+
+// Pick existing files on the card to watch: small ones first, from all over, skipping the test folder.
+async function pickCanaries(maxFiles, maxBytes) {
+  const found = [], queue = ['/'], seen = new Set();
+  let listed = 0;
+  while (queue.length && listed < 80 && found.length < maxFiles * 4) {
+    const dir = queue.shift(); if (seen.has(dir)) continue; seen.add(dir); listed++;
+    let ents; try { ents = await list(dir); } catch { continue; }
+    for (const e of ents) {
+      if (e.path === TEST_DIR || e.name.startsWith('.')) continue;
+      if (e.dir) queue.push(e.path); else if (e.size > 0) found.push(e);
+    }
+  }
+  found.sort((a, b) => a.size - b.size);
+  const picked = []; let bytes = 0;
+  // spread over folders: take every k-th of the size-sorted list until full
+  const step = Math.max(1, Math.floor(found.length / maxFiles));
+  for (let i = 0; i < found.length && picked.length < maxFiles; i += step) {
+    if (bytes + found[i].size > maxBytes) continue;
+    picked.push(found[i]); bytes += found[i].size;
+  }
+  return picked;
+}
+
+async function hashCanaries(list, label) {
+  const out = [];
+  for (const c of list) {
+    if (abort.signal.aborted) throw new Error('stopped');
+    try { const b = await timedRead(c.path); out.push({ path: c.path, size: b.length, hash: hash(b) }); }
+    catch (e) { if (e.message === 'stopped') throw e; out.push({ path: c.path, size: -1, hash: null, err: e.message }); }
+    S.done += c.size; show();
+  }
+  return out;
+}
+async function recheckCanaries(before) {
+  let changed = 0;
+  for (const c of before) {
+    if (c.size < 0) continue;
+    let b;
+    try { b = await timedRead(c.path); } catch (e) { if (e.message === 'stopped') throw e; changed++; problem('Your file ' + c.path, e.status === 404 ? 'gone: the stick says it isn’t there any more' : 'couldn’t be read: ' + e.message); S.canBad = changed; continue; }
+    if (b.length !== c.size || hash(b) !== c.hash) {
+      // read once more, so a flaky read isn't reported as damage
+      const again = await timedRead(c.path).catch(() => null);
+      if (!again || again.length !== c.size || hash(again) !== c.hash) {
+        changed++; problem('Your file ' + c.path, again && again.length !== c.size ? `size changed from ${c.size} to ${again.length} bytes` : 'contents changed while the test was writing');
+      }
+    }
+    S.canBad = changed; S.done += c.size; show();
+  }
+  return changed;
+}
+
+function plan(run, totalBytes, bigMB, smallCount) {
+  const files = []; let x = run >>> 0 || 7;
+  const rnd = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
+  let used = 0;
+  for (let i = 0; i < smallCount; i++) {
+    const size = Math.max(1, Math.floor(rnd() < 0.3 ? rnd() * 4096 : 4096 + rnd() * 60 * 1024));
+    files.push({ idx: files.length, name: `small/s${String(i % 10)}/f${String(i).padStart(4, '0')}.bin`, size }); used += size;
+  }
+  const big = bigMB * MB;
+  for (let i = 0; used < totalBytes; i++) {
+    const size = Math.min(big, totalBytes - used);
+    if (size < BLOCK && i > 0) break;
+    files.push({ idx: files.length, name: `big/b${String(i).padStart(5, '0')}.bin`, size }); used += size;
+  }
+  return files;
+}
+
+async function saveManifest(m) {
+  const bytes = new TextEncoder().encode(JSON.stringify(m, null, 1));
+  await del(join(m.dir, 'manifest.json')); await put(join(m.dir, 'manifest.json'), bytes);
+}
+
+async function start() {
+  await readCard();
+  const tv = $('total').value;
+  const bigMB = +$('bigsize').value, smallCount = +$('small').value, canMax = +$('canary').value;
+  let totalBytes = tv === 'free' ? Math.max(0, (card ? card.free : 0) - 64 * MB) : +tv * MB;
+  if (card && totalBytes > card.free - 32 * MB) totalBytes = Math.max(0, card.free - 32 * MB);
+  if (!totalBytes) { log('Not enough free space on the card.', 'bad'); return; }
+  if (tv === 'free' && !confirm(`Writing ${fmtMB(totalBytes)} over Wi-Fi can take days. Start anyway?`)) return;
+
+  abort = new AbortController(); busy(true); resetStats();
+  const run = crypto.getRandomValues(new Uint32Array(1))[0];
+  const id = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-') + '-' + run.toString(16).padStart(8, '0');
+  const m = { app: 'card-test', version: 1, run, dir: join(TEST_DIR, id), started: new Date().toISOString(), finished: null, stick: card,
+    files: plan(run, totalBytes, bigMB, smallCount), written: 0, canaries: [] };
+  const nameOf = (i) => (m.files[i] ? m.files[i].name : 'test file #' + i);
+  const smallBytes = m.files.filter((f) => f.name.startsWith('small/')).reduce((a, f) => a + f.size, 0);
+  log(`Run ${id}: ${m.files.length} files, ${fmtMB(totalBytes + smallBytes)} in ${m.dir}`);
+
+  let stopped = false;
+  try {
+    // 1. your files
+    let canaries = [];
+    if (canMax) {
+      show('Finding some of your files to watch…');
+      canaries = await pickCanaries(canMax, canMax > 50 ? 120 * MB : 40 * MB);
+      const cBytes = canaries.reduce((a, c) => a + c.size, 0);
+      S.total = cBytes * 2 + m.files.reduce((a, f) => a + f.size, 0) * ($('recheck').checked ? 2.3 : 2);
+      show(`Reading ${canaries.length} of your files (${fmtMB(cBytes)}) before writing anything…`);
+      m.canaries = await hashCanaries(canaries);
+      log(`Watching ${m.canaries.length} of your files (${fmtMB(cBytes)})`);
+    } else S.total = m.files.reduce((a, f) => a + f.size, 0) * ($('recheck').checked ? 2.3 : 2);
+
+    // 2. folders + manifest (so "Verify again" works even if this run is stopped)
+    show('Making the test folders…');
+    await mkdir(TEST_DIR); await mkdir(m.dir); await mkdir(join(m.dir, 'small')); await mkdir(join(m.dir, 'big'));
+    for (let i = 0; i < 10 && smallCount; i++) await mkdir(join(m.dir, 'small/s' + i));
+    await saveManifest(m);
+
+    // 3. write, read each file straight back, and keep re-reading earlier ones
+    const recheck = $('recheck').checked;
+    let lastBig = null;
+    for (const f of m.files) {
+      if (abort.signal.aborted) throw new Error('stopped');
+      show(`Writing ${f.name} (${m.written + 1} of ${m.files.length})`);
+      await timedPut(join(m.dir, f.name), makeFile(run, f.idx, f.size));
+      m.written++; S.done += f.size;
+      await verifyOne(m, f, nameOf); S.done += f.size;
+      if (recheck && m.written > 1) {
+        const earlier = m.files.slice(0, m.written - 1);
+        const picks = new Set();
+        if (f.name.startsWith('big/') && lastBig) picks.add(lastBig);
+        const want = f.name.startsWith('small/') ? (m.written % 10 === 0 ? 5 : 0) : 2;
+        for (let k = 0; k < want; k++) picks.add(earlier[Math.floor(Math.random() * earlier.length)]);
+        for (const p of picks) { if (p.size <= 4 * MB || p === lastBig) await verifyOne(m, p, nameOf); }
+        S.done += f.size * 0.3;
+      }
+      if (f.name.startsWith('big/')) lastBig = f;
+      show();
+      if (m.written % 25 === 0) await saveManifest(m).catch(() => {});
+    }
+  } catch (e) {
+    if (e.message !== 'stopped') { log('Stopped by an error: ' + e.message, 'bad'); } else log('Stopped.', 'warn');
+    stopped = true;
+  }
+  await saveManifest(m).catch((e) => log('couldn’t save the manifest: ' + e.message, 'warn'));
+  // 4. final pass: everything written so far, and your files
+  const wasAborted = abort.signal.aborted;
+  if (wasAborted) abort = new AbortController();
+  await finalPass(m, nameOf, stopped);
+}
+
+async function finalPass(m, nameOf, partial) {
+  try {
+    const done = m.files.slice(0, m.written);
+    let i = 0;
+    for (const f of done) { show(`Reading everything back: ${++i} of ${done.length}`); await verifyOne(m, f, nameOf); S.done += f.size; show(); }
+    if (m.canaries.length) { show('Checking your files again…'); await recheckCanaries(m.canaries); }
+    m.finished = new Date().toISOString();
+    await saveManifest(m).catch(() => {});
+    verdict(m, partial);
+  } catch (e) { log(e.message === 'stopped' ? 'Stopped.' : 'Stopped by an error: ' + e.message, e.message === 'stopped' ? 'warn' : 'bad'); verdict(m, true); }
+  busy(false);
+}
+
+function verdict(m, partial) {
+  const v = $('verdict'); v.hidden = false; $('phase').textContent = partial ? 'Stopped' : 'Finished';
+  const written = m.files.slice(0, m.written).reduce((a, f) => a + f.size, 0);
+  const testBad = [...S.bad.keys()].filter((k) => !k.startsWith('Your file')).length;
+  if (testBad || S.canBad) {
+    v.className = 'bad';
+    v.textContent = `Problems found: ${testBad} damaged test file${testBad === 1 ? '' : 's'}${S.canBad ? ` and ${S.canBad} of your own files changed` : ''}. ` +
+      'The stick is not saving files safely on this card. Stop writing to it over Wi-Fi.';
+  } else if (!m.written) { v.className = 'info'; v.textContent = 'Nothing was written.'; }
+  else {
+    v.className = partial ? 'info' : 'ok';
+    v.textContent = `${partial ? 'Stopped early. So far no' : 'No'} problems: ${fmtMB(written)} in ${m.written} files written and read back intact` +
+      (m.canaries.length ? `, and all ${m.canaries.filter((c) => c.size >= 0).length} watched files unchanged.` : '.') +
+      ' Run “Verify an earlier test again” after a few days of normal use, too.';
+  }
+  log(v.textContent, v.className === 'bad' ? 'bad' : v.className === 'ok' ? 'ok' : undefined);
+  $('bar').style.width = '100%'; $('sEta').textContent = 'done';
+}
+
+async function latestRun() {
+  let runs; try { runs = (await list(TEST_DIR)).filter((e) => e.dir).map((e) => e.name).sort(); } catch (e) { if (e.status === 404) return null; throw e; }
+  for (let i = runs.length - 1; i >= 0; i--) {
+    try { return JSON.parse(new TextDecoder().decode(await readBytes(join(TEST_DIR, runs[i] + '/manifest.json')))); } catch { log('no readable manifest in ' + runs[i], 'warn'); }
+  }
+  return null;
+}
+
+async function verifyAgain() {
+  abort = new AbortController(); busy(true); resetStats();
+  try {
+    show('Looking for the last test…');
+    const m = await latestRun();
+    if (!m) { log('No earlier test found on the card.', 'warn'); busy(false); $('run').hidden = true; return; }
+    log(`Verifying run from ${m.started}: ${m.written} files${m.canaries.length ? `, ${m.canaries.length} watched files` : ''}`);
+    S.total = m.files.slice(0, m.written).reduce((a, f) => a + f.size, 0) + m.canaries.reduce((a, c) => a + Math.max(0, c.size), 0);
+    const nameOf = (i) => (m.files[i] ? m.files[i].name : 'test file #' + i);
+    await finalPass(m, nameOf, false);
+  } catch (e) { log('Error: ' + e.message, 'bad'); busy(false); }
+}
+
+async function deleteAll() {
+  if (!confirm('Delete all test files in /card-test/ from the card?')) return;
+  abort = new AbortController(); busy(true);
+  try {
+    const walk = async (dir) => {
+      const ents = await list(dir);
+      for (const e of ents) { if (e.dir) await walk(e.path); else await del(e.path); }
+      await del(dir); // no trailing slash
+    };
+    await walk(TEST_DIR);
+    log('Test files deleted.', 'ok');
+  } catch (e) { log(e.status === 404 ? 'There were no test files.' : 'Error: ' + e.message, e.status === 404 ? undefined : 'bad'); }
+  busy(false); readCard();
+}
+
+function busy(on) { for (const id of ['btnStart', 'btnVerify', 'btnDelete', 'total', 'bigsize', 'small', 'canary', 'recheck']) $(id).disabled = on; $('btnStop').disabled = !on; }
+$('btnStart').onclick = () => start().catch((e) => { log('Error: ' + e.message, 'bad'); busy(false); });
+$('btnStop').onclick = () => { if (abort) abort.abort(); };
+$('btnVerify').onclick = () => verifyAgain();
+$('btnDelete').onclick = () => deleteAll();
+window.addEventListener('beforeunload', (e) => { if (!$('btnStop').disabled) { e.preventDefault(); e.returnValue = ''; } });
+if (!location.pathname.startsWith(ROOT + '/')) log('Open this page from the stick, e.g. http://172.25.63.1/myconnect/card-test.html', 'warn');
+readCard();
+</script>
+</body></html>
